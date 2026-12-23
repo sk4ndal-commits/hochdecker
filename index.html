@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Hochdecker</title>
+<meta name="description" content="RC model flying simulator in the browser: 12 planes, helicopters and a quadcopter, with wind and thermals.">
+<meta property="og:title" content="Hochdecker">
+<meta property="og:description" content="RC model flying simulator in the browser: 12 planes, helicopters and a quadcopter, with wind and thermals.">
+<meta property="og:image" content="https://sk4ndal-commits.github.io/hochdecker/thumb.png">
+<meta property="og:url" content="https://sk4ndal-commits.github.io/hochdecker/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div id="bar">
+    <div class="cell" id="c-speed"><label id="l-speed">Airspeed</label><b id="h-speed">0</b><span>km/h</span></div>
+    <div class="cell"><label>Height</label><b id="h-height">0</b><span>m</span></div>
+    <div class="cell" id="c-climb"><label id="l-climb">Climb</label><b id="h-climb">0</b><span>m/s</span></div>
+    <div class="cell" id="c-dist"><label>Distance to you</label><b id="h-dist">0</b><span>m</span><svg id="h-home" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M5 9l7-7 7 7"/></svg></div>
+    <div class="cell wide" id="c-thr"><label id="h-thrn">Throttle 0%</label><div class="meter"><i id="h-thr"></i></div></div>
+    <div class="cell" id="c-bat"><label id="l-bat">Battery</label><span id="h-bat"><b>100</b><span>%</span></span></div>
+    <div class="cell" id="c-time"><label>In the air</label><b id="h-time">0:00</b></div>
+    <div class="cell" id="c-wind"><label>Wind</label><b id="h-wspeed">0</b><span>m/s</span><svg id="h-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M5 9l7-7 7 7"/></svg></div>
+    <div class="cell note"><span id="h-mode"></span><span id="h-flap"></span></div>
+  </div>
+  <canvas id="tape" width="176" height="520" aria-hidden="true"></canvas>
+  <div id="panel">
+    <canvas id="tx" width="300" height="130" aria-hidden="true"></canvas>
+    <canvas id="horizon" width="260" height="260" aria-hidden="true"></canvas>
+    <canvas id="map" width="380" height="380" aria-hidden="true"></canvas>
+  </div>
+  <div id="inset"><span id="insetname"></span></div>
+  <div id="banner" role="status"></div>
+  <div id="hint"></div>
+</div>
+
+<div id="touch">
+  <div class="stick" id="stickL"><i></i></div>
+  <div class="stick" id="stickR"><i></i></div>
+  <div id="tbtns">
+    <button data-act="pause">Pause</button><button data-act="camera">Camera</button><button data-act="flaps" id="t-flaps">Flaps</button><button data-act="reset">Reset</button>
+  </div>
+</div>
+
+<div id="menu" class="on">
+  <header><h1 id="title">Hochdecker</h1>
+    <nav id="tabs"><button data-tab="fly" class="on">Fly</button><button data-tab="opts">Settings</button><button data-tab="keys">Controls</button></nav></header>
+  <main>
+    <section id="tab-fly">
+      <div id="groups" class="seg"><button data-group="sport">Sport</button><button data-group="mil">Military</button></div>
+      <div id="models"></div>
+      <p id="mdesc"></p>
+      <h2>Wind</h2>
+      <div id="winds" class="seg"></div>
+      <div id="windset">
+        <canvas id="dial" width="248" height="248" aria-hidden="true"></canvas>
+        <div class="sliders">
+          <label>Speed <output id="o-speed"></output><input type="range" id="w-speed" min="0" max="12" step="0.5"></label>
+          <label>Gusts <output id="o-gust"></output><input type="range" id="w-gust" min="0" max="1" step="0.05"></label>
+          <label>Thermals <output id="o-lift"></output><input type="range" id="w-lift" min="0" max="1" step="0.1"></label>
+          <label>From <output id="o-from"></output><input type="range" id="w-from" min="0" max="345" step="15"></label>
+        </div>
+      </div>
+    </section>
+    <section id="tab-opts" hidden>
+      <label class="check"><span><b>Beginner mode</b>Planes tilt only as far as you move the stick, and fly level when you let go. The helicopter and quadcopter hold their height and brake. The Aerobat and the sport jet have no beginner mode.</span><input type="checkbox" id="s-beginner"></label>
+      <label class="check"><span><b>Zoom in on distant models</b>Only for the view from the ground.</span><input type="checkbox" id="s-zoom"></label>
+      <label class="check"><span><b>Height line</b>Draws a line from the model to the spot below it, with a mark every 10 m.</span><input type="checkbox" id="s-line"></label>
+      <label class="check"><span><b>Second view</b>Shows another camera in the corner: chase while you fly from the ground, otherwise the ground view.</span><input type="checkbox" id="s-inset"></label>
+      <label class="check"><span><b>↑ lifts the nose</b>Normally ↓ does, like pulling a real stick back. Keyboard only.</span><input type="checkbox" id="s-up"></label>
+      <h2>Stick mode</h2>
+      <div id="modes" class="seg"><button data-mode="1">1, throttle right</button><button data-mode="2">2, throttle left</button></div>
+      <div class="sliders">
+        <label>Softer around the centre <output id="o-expo"></output><input type="range" id="s-expo" min="0" max="0.8" step="0.05"></label>
+        <label>Volume <output id="o-vol"></output><input type="range" id="s-vol" min="0" max="100" step="5"></label>
+      </div>
+      <h2>Gamepad or USB transmitter</h2>
+      <p id="padname"></p>
+      <div class="row"><button id="padset">Set up sticks</button><button id="padclear" hidden>Use default sticks</button></div>
+      <p id="padsay" role="status"></p>
+    </section>
+    <section id="tab-keys" hidden>
+      <div class="keys">
+        <span>Throttle</span><span><kbd>W</kbd> more <kbd>S</kbd> less</span>
+        <span>Nose</span><span><kbd id="k-up">↓</kbd> up <kbd id="k-down">↑</kbd> down</span>
+        <span>Roll</span><span><kbd>←</kbd> <kbd>→</kbd></span>
+        <span>Rudder, steering</span><span><kbd>A</kbd> <kbd>D</kbd></span>
+        <span>Flaps</span><span><kbd>F</kbd> on models that have them; glider: airbrakes</span>
+        <span>Motor off</span><span><kbd>M</kbd></span>
+        <span>Camera</span><span><kbd>C</kbd> next, or <kbd>1</kbd> to <kbd>7</kbd></span>
+        <span></span><span>1 ground, 2 chase, 3 high chase, 4 onboard, 5 wing, 6 from above, 7 fly-by</span>
+        <span>Look around</span><span>Drag the mouse in chase views, wheel to zoom</span>
+        <span>Second view</span><span><kbd>V</kbd></span>
+        <span>Height line</span><span><kbd>H</kbd></span>
+        <span>Beginner mode</span><span><kbd>B</kbd></span>
+        <span>Back to the runway</span><span><kbd>R</kbd></span>
+        <span>Pause</span><span><kbd>Esc</kbd></span>
+      </div>
+      <p>From the ground, left and right look swapped when the model flies towards you. To level the wings then, push the stick towards the low wing.</p>
+      <p>Glider: hold <kbd>W</kbd> until the cable drops off at the top, or press <kbd>M</kbd> to let go early. Then look for circling birds and circle with them. <kbd>R</kbd> gives you another launch.</p>
+      <p>The helicopter and quadcopter climb with <kbd>W</kbd> and sink with <kbd>S</kbd>. In beginner mode they hold their height when you let go.</p>
+    </section>
+  </main>
+  <footer><button id="go" class="main">Fly</button><button id="restart" hidden>Restart from runway</button></footer>
+</div>
+
+<div id="loading">Loading</div>
+<script src="vendor/three.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
