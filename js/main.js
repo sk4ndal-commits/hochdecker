@@ -4,6 +4,7 @@ import { profile, save } from './save.js';
 import { MODELS, modelById } from './models.js';
 import { WINDS, Wind } from './wind.js';
 import { Craft, STEP } from './physics.js';
+import { clearEffects, touchdown, splash, updateEffects } from './effects.js';
 import { buildCraft, animate } from './build.js';
 import { PILOT, heightAt, hitsSolid, pilot, setLocation, locationId, updateField, aimSun } from './field.js';
 import { initViews, placeView, freshView, VIEWS } from './views.js';
@@ -22,7 +23,10 @@ G.wind.setThermals(profile.wind.lift, heightAt);
 const detached = [];
 function disposeModel(o) {
   scene.remove(o);
-  o.traverse(child => { child.geometry?.dispose(); child.material?.map?.dispose(); });
+  o.traverse(child => {
+    if (child.isSprite) { child.material.dispose(); return; } // shared lens and sprite geometry
+    child.geometry?.dispose(); child.material?.map?.dispose();
+  });
 }
 function dropMesh() {
   if (mesh) disposeModel(mesh);
@@ -37,7 +41,7 @@ function createCraft(model) {
   return new Craft(model, { ground: heightAt, wind: G.wind, carrier: locationId === 'carrier', waterLevel: locationId === 'valley' ? -1 : undefined });
 }
 function toRunway() {
-  dropMesh();
+  dropMesh(); clearEffects();
   G.model = modelById(profile.model);
   const c = G.craft = createCraft(G.model);
   mesh = buildCraft(G.model); scene.add(mesh);
@@ -107,10 +111,12 @@ function updateDetached(dt) {
 function crash() {
   const c = G.craft; crashT = 3.2; sfx.crash(camera.position.distanceTo(pos)); banner('Crashed', 'Back to the runway in a moment');
   mesh.position.set(...c.p); mesh.quaternion.set(...c.q); mesh.updateMatrixWorld(true);
+  mesh.traverse(o => { if (o.isSprite) o.visible = false; });
   for (const o of [...mesh.children]) {
     scene.attach(o); const k = 0.35;
     debris.push({ o, v: new V3(c.v[0] * k + (Math.random() - 0.5) * 3, Math.abs(c.v[1]) * 0.25 + 1 + Math.random() * 2, c.v[2] * k + (Math.random() - 0.5) * 3), w: new V3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(14) });
   }
+  if (c.waterImpact) { splash(c); return; }
   const mud = new THREE.MeshLambertMaterial({ color: hue(0x5a4a33) }), geo = new THREE.TetrahedronGeometry(0.035);
   if (c.height < 1.5) for (let i = 0; i < 26; i++) { const o = new THREE.Mesh(geo, mud); o.position.set(...c.p); scene.add(o); debris.push({ o, v: new V3((Math.random() - 0.5) * 5 + c.v[0] * 0.2, 1.5 + Math.random() * 3.5, (Math.random() - 0.5) * 5 + c.v[2] * 0.2), w: new V3(9, 4, 6) }); }
 }
@@ -132,9 +138,12 @@ function fly(dt) {
     prev.p = c.p.slice(); prev.q = c.q.slice(); const was = c.onGround, stage = c.stage;
     G.wind.step(STEP); c.step(G.sticks); acc -= STEP;
     if (c.rocket && stage !== c.stage && c.running) separateStage(c, stage);
-    if (!was && c.onGround && airborne) { touchV = c.touch; if (c.touch > 0.25) sfx.touch(c.touch); }
     if (!c.crashed && c.height < 60 && hitsSolid(c.p)) c.crash();
     if (c.crashed) { crash(); return; }
+    if (!was && c.onGround && airborne) {
+      touchV = c.touch; if (c.touch > 0.25) sfx.touch(c.touch);
+      touchdown(c, locationId);
+    }
   }
   c.climb = lerp(c.climb || 0, c.v[1], 1 - Math.exp(-dt * 2.5)); G.flown = flown;
   if (!c.onGround) { flown += dt; if (c.height > 1.5) airborne = true; }
@@ -291,11 +300,20 @@ function frame(now) {
   if (G.state === 'fly') fly(dt); else { readInput(dt); if (G.state === 'menu') for (let t = 0; t < dt; t += 0.02) G.wind.step(0.02); }
   const k = G.state === 'menu' ? 1 : clamp(acc / STEP, 0, 1), cc = G.craft;
   pos.set(...prev.p).lerp(tmp.set(...cc.p), k); quat.set(...prev.q).slerp(qa.set(...cc.q), k);
-  if (!cc.crashed) { mesh.position.copy(pos); mesh.quaternion.copy(quat); if (G.state !== 'pause') animate(mesh, cc, dt); }
+  const wasUp = !!mesh.userData.up, fold = mesh.userData.fold || 0;
+  if (!cc.crashed) {
+    mesh.position.copy(pos); mesh.quaternion.copy(quat);
+    if (G.state !== 'pause') animate(mesh, cc, dt);
+  }
   updateCamera(dt); aimSun(pos, Math.max(0, pos.y - heightAt(pos.x, pos.z))); if (G.state !== 'pause') { updateField(dt, G.wind); updateSoaring(dt, G.wind, cc, pos, quat); }
   camera.getWorldDirection(dir);
-  if (G.state === 'fly') { updateHud(dt, profile.view === 'above' ? 0 : -Math.atan2(dir.x, -dir.z)); drawTouch(); }
-  else if (!$('tab-opts').hidden) { const n = status.pad ? `Connected: ${status.pad.replace(/\s*\(.*$/, '')}` : 'Nothing connected yet. Plug it in and move a stick.'; if ($('padname').textContent !== n) $('padname').textContent = n; $('padclear').hidden = !status.custom; }
+  if (G.state === 'fly') {
+    const gear = mesh.userData;
+    if (wasUp !== !!gear.up) sfx.gear(gear.up, camera.position.distanceTo(pos));
+    if (fold !== gear.fold && (gear.fold === 0 || gear.fold === 1)) sfx.lock(camera.position.distanceTo(pos));
+    updateEffects(mesh, cc, dt);
+    updateHud(dt, profile.view === 'above' ? 0 : -Math.atan2(dir.x, -dir.z)); drawTouch();
+  } else if (!$('tab-opts').hidden) { const n = status.pad ? `Connected: ${status.pad.replace(/\s*\(.*$/, '')}` : 'Nothing connected yet. Plug it in and move a stick.'; if ($('padname').textContent !== n) $('padname').textContent = n; $('padclear').hidden = !status.custom; }
   const d = camera.position.distanceTo(pos), away = tmp.copy(pos).sub(camera.position).normalize().dot(dir.set(...cc.v)); updateAudio(dt, cc, d, ['pilot', 'flyby'].includes(profile.view) ? away : 0, G.wind.speed, G.state === 'fly' && !cc.crashed);
   draw(dt);
 }

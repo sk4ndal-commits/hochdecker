@@ -35,6 +35,16 @@ export const sfx = {
   crash: d => { const k = 1 / (1 + d / 25); burst(0.5, 0.9 * k, 2400); burst(0.25, 0.7 * k, 5000, 0.05); tone(170, 50, 'square', 0.2, 0.25 * k); },
   touch: v => burst(0.13, Math.min(0.3, 0.08 + v * 0.1), 500),
   beep: () => { tone(1250, 1250, 'sine', 0.12, 0.12); tone(1250, 1250, 'sine', 0.12, 0.12, 0.2); },
+  gear: (up, distance) => {
+    const k = 1 / (1 + distance / 22);
+    burst(0.09, 0.28 * k, 1600);
+    tone(up ? 320 : 540, up ? 630 : 280, 'triangle', 1.05, 0.065 * k);
+  },
+  lock: distance => {
+    const k = 1 / (1 + distance / 22);
+    burst(0.14, 0.44 * k, 950);
+    tone(135, 62, 'sine', 0.13, 0.14 * k);
+  },
   click: () => tone(620, 520, 'triangle', 0.06, 0.12),
 };
 const set = (p, v, t = 0.05) => p.setTargetAtTime(v, ac.currentTime, t);

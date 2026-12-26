@@ -33,7 +33,7 @@ function details(s, shadeMat) {
   const finish = () => {
     const batch = new THREE.InstancedMesh(new THREE.BoxGeometry(), paint(0xffffff), pieces.length);
     pieces.forEach(([matrix, tint], i) => { batch.setMatrixAt(i, matrix); batch.setColorAt(i, tint); });
-    batch.frustumCulled = false; s.root.add(batch);
+    batch.frustumCulled = false; s.root.add(batch); return batch;
   };
   return { bar, shade, finish };
 }
@@ -232,6 +232,17 @@ function carrier({ shadeMat }) {
   }
   for (let i = 0; i < 6; i++) bar(6 + i * 2, 4.3, -9.49, 1.4, 0.7, 0.06, blue);
   for (let i = 0; i < 7; i++) bar(9 + i, 15.7 + i % 3 * 0.45, -12, 0.07, 3 + i % 3 * 0.8, 0.07, grey);
+  // Open-frame radar antenna above the fixed aerials. Use the same clock as
+  // the wake so both stop while paused.
+  add(new THREE.CylinderGeometry(0.17, 0.34, 3.8, 12), grey, 12, 18, -12);
+  const antenna = details(s, shadeMat);
+  for (const y of [-0.74, 0, 0.74]) antenna.bar(0, y, 0, 6.6, 0.13, 0.18, blue);
+  for (let i = -5; i <= 5; i++) antenna.bar(i * 0.64, 0, 0, 0.12, 1.55, 0.14, grey);
+  antenna.bar(0, 0, 0, 0.64, 1.6, 0.28, light);
+  const radar = antenna.finish();
+  radar.position.set(12, 20, -12);
+  const waves = s.update;
+  s.update = dt => { waves(dt); radar.rotation.y += dt * Math.PI / 3; };
   const number = canvasTex(256, 128, g => {
     g.fillStyle = '#f1f0e5'; g.font = 'bold 120px sans-serif'; g.fillText('68', 60, 106);
   });

@@ -219,3 +219,27 @@ test('Arresting wires catch a returning aircraft inside the landing lane', () =>
     assert.ok(!c.crashed && (z === 0 ? speed(c) < 0.5 : speed(c) > 8));
   }
 });
+
+test('Normal load distinguishes level flight from a hard pull-up', () => {
+  const c = new Craft(modelById('tomcat'));
+  c.launch(50);
+  fly(c, 0.4, { thr: c.trimmed.thr });
+  assert.ok(Math.abs(c.normalLoad - 1) < 0.05);
+  fly(c, 0.2, { thr: c.trimmed.thr, ele: 1 });
+  assert.ok(c.normalLoad > 2);
+  c.reset(); assert.equal(c.normalLoad, 0);
+});
+
+test('Water impacts record the contact point and clear on reset', () => {
+  for (const level of [-1, -7]) {
+    const c = new Craft(modelById('trainer'), { ground: () => level, waterLevel: level });
+    c.reset(80, 5); c.step({});
+    assert.ok(c.crashed);
+    const [x, y, z] = c.waterImpact;
+    assert.ok(Math.abs(x - 80) < 1 && y === level && Math.abs(z - 5) < 1);
+    c.reset(); assert.equal(c.waterImpact, null);
+  }
+  const c = new Craft(modelById('tomcat'), { ground: deckHeight, carrier: true });
+  c.launch(-2, 15); c.step({});
+  assert.ok(c.crashed); assert.equal(c.waterImpact, null);
+});

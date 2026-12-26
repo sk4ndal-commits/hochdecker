@@ -1,7 +1,7 @@
 // Builds the aircraft in code: lofted fuselages, wings with real aerofoil sections and moving control surfaces.
 import { SCALE, detailScale, saturn } from './scale.js';
 import { modelById } from './models.js';
-import { hue } from './core.js';
+import { hue, canvasTex } from './core.js';
 import { MIL_LOOKS, huey } from './military.js';
 
 const RAD = Math.PI / 180, V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -85,8 +85,37 @@ function rod(a, b, r, mat = metal, r2 = r) {
   const A = V(...a), B = V(...b), d = B.clone().sub(A), m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r, d.length(), 10), mat);
   m.position.copy(A).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize()); return m;
 }
-function wheel(x, y, z, r, w) {
+// A small bright lens with a soft halo. Parenting each light to its mounting
+// surface keeps the navigation lights on the Tomcat's tips as the wings sweep.
+const lens = canvasTex(64, 64, g => {
+  const gradient = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  for (const [r, a] of [[0, 1], [0.19, 1], [0.25, 0.48], [0.55, 0.12], [1, 0]]) gradient.addColorStop(r, `rgba(255,255,255,${a})`);
+  g.fillStyle = gradient; g.fillRect(0, 0, 64, 64);
+});
+function lamp(parent, x, y, z, color, size) {
+  const light = new THREE.Sprite(new THREE.SpriteMaterial({ map: lens, color: hue(color), depthWrite: false, toneMapped: false }));
+  light.scale.setScalar(size); light.position.set(x, y, z); parent.add(light);
+  return light;
+}
+function wingLights(wing, parts, w, side) {
+  const x = w.span / 2, sweep = w.sweep || 0;
+  parts.tips.push(lamp(wing, side * (x + 0.003), 0, x * sweep - 0.45 * w.chord * w.taper, side < 0 ? 0xff2415 : 0x13ff65, 0.098));
+  parts.strobes.push(lamp(wing, side * (x + 0.003), 0, x * sweep + 0.12 * w.chord * w.taper, 0xf2fbff, 0.14));
+  const inner = x * 0.45, chord = w.chord * (1 + (w.taper - 1) * 0.45);
+  parts.landing.push(lamp(wing, side * inner, 0, inner * sweep - chord * 0.75 - 0.003, 0xfff4ce, 0.11));
+}
+function helicopterLights(parts, tail, pod, span, y, z, beacon, nose) {
+  for (const side of [-1, 1]) lamp(tail, side * span, y, z, side < 0 ? 0xff2415 : 0x13ff65, 0.075);
+  parts.strobes = [lamp(tail, ...beacon, 0xf2fbff, 0.108)];
+  parts.landing = [lamp(pod, ...nose, 0xfff4ce, 0.105)];
+}
+
+function wheel(parts, x, y, z, r, w) {
   const g = new THREE.Group(), t = new THREE.Mesh(new THREE.TorusGeometry(r - w / 2, w / 2, 12, 26), rubber), h = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.5, r * 0.5, w * 0.7, 16), metal);
+  // Off-centre hub bolt makes rotation visible from either side.
+  const bolt = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.095, r * 0.095, w * 0.78, 8), carbon);
+  bolt.rotation.z = Math.PI / 2; bolt.position.y = r * 0.31; g.add(bolt);
+  parts.wheels.push({ hub: g, radius: r, rate: 0 });
   t.rotation.y = Math.PI / 2; h.rotation.z = Math.PI / 2; g.add(t, h); g.position.set(x, y + r, z); return g;
 }
 function propeller(z, d, spinner, { blades = 2, blade = [0x1a1b1d, 0xe9eaea], cone } = {}) {
@@ -124,10 +153,11 @@ function halfWing(root, parts, spec, w, look, s, second) {
 }
 
 function plane(spec, look) {
-  const root = new THREE.Group(), parts = {}, w = spec.wing, half = w.span / 2;
+  const root = new THREE.Group(), parts = { wheels: [], tips: [], strobes: [], landing: [] }, w = spec.wing, half = w.span / 2;
   const hull = new THREE.Group(); hull.add(body(look.sections, look.hull, 7, 32, look.detail)); root.add(hull);
   for (const s of [-1, 1]) {
     const wing = halfWing(root, parts, spec, w, look, s, false);
+    wingLights(wing, parts, w, s);
     if (spec.variableSweep) {
       const pivot = new THREE.Group(); pivot.position.set(s * 0.15, w.y, 0);
       wing.position.sub(pivot.position); pivot.add(wing); root.add(pivot);
@@ -183,11 +213,11 @@ function plane(spec, look) {
   spec.wheels.forEach(([x, y, z, steer]) => {
     if (look.retract && z < 0.5) { // folds away in flight: main legs inwards into the wing, or backwards into the fuselage
       const r = steer ? r2 : r1, top = steer ? spec.belly + 0.045 : look.retract === 'in' ? w.y : Math.max(w.y, -0.02) - 0.02, leg = new THREE.Group(); leg.position.set(x, top, z);
-      leg.add(wheel(0, y - top, 0, r, rw), rod([steer ? 0 : -Math.sign(x) * rw * 0.75, y - top + r, 0], [0, 0, 0], 0.0065, metal), rod([-rw * 0.8, y - top + r, 0], [rw * 0.8, y - top + r, 0], 0.004, metal));
+      leg.add(wheel(parts, 0, y - top, 0, r, rw), rod([steer ? 0 : -Math.sign(x) * rw * 0.75, y - top + r, 0], [0, 0, 0], 0.0065, metal), rod([-rw * 0.8, y - top + r, 0], [rw * 0.8, y - top + r, 0], 0.004, metal));
       leg.userData = { axis: steer || look.retract === 'back' ? 'x' : 'z', to: steer || look.retract === 'back' ? -1.62 : -Math.sign(x) * 1.55, hide: look.retract === 'back' || !!steer, z, aft: !steer && !look.jet ? 0.1 : 0 }; parts.legs.push(leg); gear.add(leg); return;
     }
-    if (look.sunk) { gear.add(steer ? rod([0, y + 0.012, z - 0.05], [0, y + 0.004, z + 0.02], 0.004, carbon) : wheel(x, y, z, r1, rw)); return; }
-    const small = steer !== 0, q = small ? r2 : r1; gear.add(wheel(x, y, z, q, rw * (small ? 0.6 : 1)));
+    if (look.sunk) { gear.add(steer ? rod([0, y + 0.012, z - 0.05], [0, y + 0.004, z + 0.02], 0.004, carbon) : wheel(parts, x, y, z, r1, rw)); return; }
+    const small = steer !== 0, q = small ? r2 : r1; gear.add(wheel(parts, x, y, z, q, rw * (small ? 0.6 : 1)));
     gear.add(rod([x * 0.9, y + q, z], [x * (look.jet ? 0.85 : 0.25), small && z > 0 ? t.y : look.jet && !small ? w.y : spec.belly + 0.02, z + (small && z > 0 ? -0.05 : 0)], look.jet || look.longLegs ? 0.007 : 0.005, look.jet ? metal : undefined));
     if (!small) gear.add(rod([x, y + q, z], [x * 0.88, y + q, z], 0.005)); else if (z < 0) gear.add(rod([0.018, y + q, z], [-0.018, y + q, z], 0.004));
   });
@@ -217,6 +247,7 @@ function plane(spec, look) {
     detailScale(root, parts, spec, { body, rod, solid, metal, carbon });
     if (spec.payload) {
       const shuttle = buildCraft(modelById(spec.payload));
+      for (const light of [...shuttle.userData.strobes, ...shuttle.userData.landing]) light.visible = false;
       shuttle.position.set(0, 0.277, -0.053);
       for (const leg of shuttle.userData.legs) leg.visible = false;
       root.add(shuttle); parts.shuttle = shuttle;
@@ -239,8 +270,11 @@ function quadcopter(spec) {
   const cam = new THREE.Group(); cam.position.set(0, 0.018, -0.093); cam.rotation.x = spec.tilt; const cb = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.024, 0.018), servo), lens = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0095, 0.014, 20), solid(0x0a0d10, 0.08)); lens.rotation.x = Math.PI / 2; lens.position.z = -0.014; cam.add(cb, lens); frame.add(cam);
   for (const s of [-1, 1]) frame.add(rod([s * 0.018, 0.034, 0.085], [s * 0.045, 0.095, 0.125], 0.0016, carbon));
   root.add(frame);
+  parts.strobes = [lamp(frame, 0, 0.035, 0.085, 0xf2fbff, 0.07)];
+  parts.landing = [lamp(frame, 0, -0.003, -0.095, 0xfff4ce, 0.055)];
   for (const x of [-1, 1]) for (const z of [-1, 1]) {
     const arm = new THREE.Group(); arm.add(rod([x * 0.02, 0, z * 0.03], [x * A, 0, z * A], 0.0085, carbon, 0.0065)); const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.0155, 0.02, 22), metal); m.position.set(x * A, 0.016, z * A); const foot = rod([x * A * 0.73, 0, z * A * 0.73], [x * 0.12, -0.066, z * 0.12], 0.004, carbon); arm.add(m, foot);
+    if (z < 0) lamp(arm, x * A * 0.8, -0.01, z * A * 0.8, x < 0 ? 0xff2415 : 0x13ff65, 0.055);
     const led = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.004, 0.008), new THREE.MeshBasicMaterial({ color: z < 0 ? 0xf4f6f4 : 0xe0241a })); led.position.set(x * A * 0.8, -0.008, z * A * 0.8); led.rotation.y = -x * z * 0.78; arm.add(led);
     const p = new THREE.Group(); p.position.set(x * A, R.y - 0.004, z * A); for (let i = 0; i < 3; i++) { const b = foil({ x0: 0.008, x1: R.r, a: 0, b: 1, chord: 0.026, tip: 0.014, span: R.r, thick: 0.1, hinge: 0.4, res: 16, steps: 5, color: () => z < 0 ? 0xc4481c : 0x2b2e31 }); b.rotation.x = 0.17; const g = new THREE.Group(); g.rotation.y = i * 2.094; g.add(b); p.add(g); } arm.add(p);
     const d = new THREE.Mesh(new THREE.CircleGeometry(R.r, 36), new THREE.MeshBasicMaterial({ color: 0x33373a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false })); d.rotation.x = -Math.PI / 2; d.position.copy(p.position); arm.add(d); parts.props.push({ p, d, s: x * z }); root.add(arm);
@@ -312,6 +346,7 @@ function transport(spec) { // UH-1: wide cabin, doors, thin boom, two broad blad
   for (const s of [0, Math.PI]) { const b = new THREE.Mesh(new THREE.BoxGeometry(R.r - 0.06, 0.006, 0.052), solid(0x25282a, 0.6)), tip = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.0066, 0.0525), solid(0xd9a520)); b.position.x = R.r / 2 + 0.03; tip.position.x = R.r - 0.02; const g = new THREE.Group(); g.rotation.y = s; g.add(b, tip); head.add(g); }
   head.add(rod([0, 0.022, -0.13], [0, 0.022, 0.13], 0.0028, metal), rod([0, 0, 0], [0, 0.026, 0], 0.008, metal)); for (const s of [-1, 1]) head.add(rod([0, 0.022, s * 0.115], [0, 0.022, s * 0.14], 0.006, dark)); root.add(head);
   const disc = new THREE.Mesh(new THREE.CircleGeometry(R.r, 56), blur()); disc.rotation.x = -Math.PI / 2; disc.position.y = R.y + 0.012; root.add(disc);
+  helicopterLights(parts, tail, pod, 0.17, 0.03, 0.54, [0, 0.216, 0.82], [0, -0.111, -0.24]);
   root.userData = Object.assign(parts, { head, disc, tr, td }); return cast(root);
 }
 
@@ -336,10 +371,15 @@ function helicopter(spec) {
   for (const s of [-1, 1]) head.add(rod([0.02 * s, -0.052, 0.012 * s], [0.045 * s, 0, 0.022 * s], 0.0015, wire));
   tail.add(rod([0.016, 0.024, 0.16], [0.016, 0.024, 0.58], 0.0014, wire)); const ts = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.02, 0.026), servo); ts.position.set(0.018, 0.02, 0.17); tail.add(ts);
   const disc = new THREE.Mesh(new THREE.CircleGeometry(R.r, 56), blur(0)); disc.rotation.x = -Math.PI / 2; disc.position.y = R.y + 0.012; root.add(disc);
+  helicopterLights(parts, tail, pod, 0.12, 0.02, 0.45, [0.012, 0.151, 0.62], [0, -0.082, -0.22]);
   root.userData = Object.assign(parts, { head, disc, tr, td }); return cast(root);
 }
 
-export const buildCraft = spec => spec.type === 'rocket' ? cast(saturn(spec, solid)) : spec.type === 'quad' ? quadcopter(spec) : spec.id === 'huey' ? transport(spec) : spec.type === 'heli' ? helicopter(spec) : plane(spec, LOOKS[spec.id]);
+export function buildCraft(spec) {
+  if (spec.type === 'rocket') return cast(saturn(spec, solid));
+  if (spec.type === 'plane') return plane(spec, LOOKS[spec.id]);
+  return spec.type === 'quad' ? quadcopter(spec) : spec.id === 'huey' ? transport(spec) : helicopter(spec);
+}
 
 // Move the control surfaces, propeller and rotors to match the physics.
 export function animate(root, c, dt) {
@@ -353,6 +393,9 @@ export function animate(root, c, dt) {
     }
     return;
   }
+  p.flash = ((p.flash || 0) + dt) % 1.45;
+  for (const light of p.strobes) light.visible = p.flash < 0.075 || (p.flash > 0.2 && p.flash < 0.275);
+  for (const light of p.landing) light.visible = c.height < 6 && !p.up;
   if (p.rightWing) { p.rightWing.rotation.y = -c.sweep * 0.8; p.leftWing.rotation.y = c.sweep * 0.8; }
   if (p.nozzles) for (const nozzle of p.nozzles) nozzle.rotation.x = c.vector * Math.PI / 2;
   if (p.chute) {
@@ -367,6 +410,11 @@ export function animate(root, c, dt) {
     const k = c.omega / c.spec.rotor.omega, slow = Math.min(c.omega, c.spec.rotor.beat ? 24 : 34); p.head.rotation.y += slow * dt; p.tr.rotation.x += slow * 1.7 * dt;
     p.disc.material.opacity = 0.2 * k; p.td.material.opacity = 0.25 * k;
     p.disc.rotation.set(-Math.PI / 2 + c.ctl.ele * 0.06, -c.ctl.ail * 0.06, 0); return;
+  }
+  const forward = c.forward(), speed = c.v[0] * forward[0] + c.v[2] * forward[2];
+  for (const wheel of p.wheels) {
+    wheel.rate = c.onGround ? -speed / wheel.radius : wheel.rate * Math.exp(-dt * 2.5);
+    wheel.hub.rotation.x = (wheel.hub.rotation.x + wheel.rate * dt) % (2 * Math.PI);
   }
   if (p.legs.length) { // wheels fold by themselves once it is clear of the ground
     if (c.height > 6 && !c.crashed) p.up = true; else if (c.height < 4.5) p.up = false;

@@ -83,6 +83,7 @@ export class Craft {
 
   // Put it on the ground at x, z facing `heading` (radians, 0 looks along -z, positive turns left).
   reset(x = 0, z = 0, heading = 0) {
+    this.normalLoad = 0; this.waterImpact = null;
     this.hover = false; this.vector = 0; this.sweep = 0; this.chute = false;
     this.catapult = this.carrier && this.spec.motor && x < -50 ? 'ready' : null;
     this.approaching = this.wire = false;
@@ -322,7 +323,11 @@ export class Craft {
       this.v[i] += ((axis[i] * this.thrust - 0.012 * v * Math.abs(v)) / mass - (i === 1 ? GRAV : 0)) * dt;
       this.p[i] += this.v[i] * dt;
     }
-    if (this.v[1] < 0 && this.height + (motor || stages.at(-1)).base <= 0) this.crash();
+    if (this.v[1] < 0 && this.height + (motor || stages.at(-1)).base <= 0) {
+      const [x, , z] = this.p;
+      if (this.ground(x, z) === this.waterLevel) this.waterImpact = [x, this.waterLevel, z];
+      this.crash();
+    }
   }
 
   // Advance one fixed step. inp: thr 0..1, ail / ele / rud -1..1 (right, stick back, right), flap 0..1
@@ -359,6 +364,7 @@ export class Craft {
       const top = this.battery < 0.05 ? this.battery / 0.05 : 1, target = this.cut || !s.motor ? 0 : lerp(this.thr ** 0.7, 1, this.vector) * top;
       this.rpm += (target - this.rpm) * Math.min(1, dt / (this.motor.lag || 0.14));
       [F, M] = this.#planeAero(va, this.w, h, this.wind ? this.wind.roll + twist : 0);
+      this.normalLoad = F[1] / (s.mass * GRAV); // body-axis load in g before vectored lift or ground reaction
       if (this.vector) this.#vectorThrust(F, M, dt, h);
       load = s.motor ? this.rpm ** 2.5 * 1.8 : 0;
     }
@@ -392,7 +398,8 @@ export class Craft {
       const r = rot(this.q, pt.r), x = this.p[0] + r[0], z = this.p[2] + r[2], ground = this.ground(x, z), depth = ground - (this.p[1] + r[1]);
       if (depth <= 0) { pt.on = false; continue; }
       // Water and the vertical sides of the hull cannot support a landing.
-      if (ground === this.waterLevel || (this.carrier && onDeck(x, z) && depth > 0.3)) { this.crash(); return; }
+      if (ground === this.waterLevel) { this.waterImpact = [x, ground, z]; this.crash(); return; }
+      if (this.carrier && onDeck(x, z) && depth > 0.3) { this.crash(); return; }
       const vr = rot(this.q, cross(this.w, pt.r)), v = [this.v[0] + vr[0], this.v[1] + vr[1], this.v[2] + vr[2]], speed = Math.hypot(v[0], v[2]);
       if (!pt.on) {
         this.touch = Math.max(0, -v[1]);
