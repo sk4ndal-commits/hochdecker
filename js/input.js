@@ -7,7 +7,7 @@ const keys = new Set(), kb = { ail: keyStick(), ele: keyStick(), rud: keyStick()
 let actions = {}, thr = 0, armed = true, flap = 0, padBtn = [], wizard = null;
 const touch = { ail: 0, ele: 0, rud: 0, thrY: 0, thr: null, used: false };
 export const status = { locked: false, pad: null, custom: false };
-const springThrottle = () => G.craft?.heli && G.craft.beginner; // centred stick means "hold this height"
+const springThrottle = () => (G.craft?.heli && G.craft.beginner) || G.craft?.hover; // centred stick means "hold this height"
 
 export function resetSticks() {
   thr = 0; flap = 0; kb.thr = 0; for (const c of ['ail', 'ele', 'rud']) kb[c] = keyStick(); touch.thr = 0; touch.thrY = 0;

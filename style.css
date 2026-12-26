@@ -90,6 +90,8 @@ p{margin:10px 0 0;color:var(--soft);max-width:60ch}
 .seg button:hover{color:var(--ink)}
 .seg button.on{background:var(--ink);color:#fff}
 .seg button:focus-visible{outline-offset:-3px}
+#site{display:flex;align-items:center;justify-content:space-between;margin-top:16px;font-weight:600;gap:8px}
+#location{font:400 15px Barlow,sans-serif;color:var(--ink);border:1px solid #aeb6ba;border-radius:3px;background:transparent;padding:8px;min-width:0}
 #windset{display:grid;grid-template-columns:124px 1fr;gap:22px;align-items:center;margin-top:14px}
 #dial{width:124px;height:124px;cursor:grab;touch-action:none}
 .sliders{display:grid;gap:5px}

@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <title>Hochdecker</title>
-<meta name="description" content="RC model flying simulator in the browser: 12 planes, helicopters and a quadcopter, with wind and thermals.">
+<meta name="description" content="RC model flying simulator in the browser: 18 models and four locations, with wind and thermals.">
 <meta property="og:title" content="Hochdecker">
-<meta property="og:description" content="RC model flying simulator in the browser: 12 planes, helicopters and a quadcopter, with wind and thermals.">
+<meta property="og:description" content="RC model flying simulator in the browser: 18 models and four locations, with wind and thermals.">
 <meta property="og:image" content="https://sk4ndal-commits.github.io/hochdecker/thumb.png">
 <meta property="og:url" content="https://sk4ndal-commits.github.io/hochdecker/">
 <meta name="twitter:card" content="summary_large_image">
@@ -52,9 +52,17 @@
     <nav id="tabs"><button data-tab="fly" class="on">Fly</button><button data-tab="opts">Settings</button><button data-tab="keys">Controls</button></nav></header>
   <main>
     <section id="tab-fly">
-      <div id="groups" class="seg"><button data-group="sport">Sport</button><button data-group="mil">Military</button></div>
+      <div id="groups" class="seg"><button data-group="sport">Sport</button><button data-group="mil">Military</button><button data-group="nasa">NASA</button></div>
       <div id="models"></div>
       <p id="mdesc"></p>
+      <label id="site">Location
+        <select id="location">
+          <option value="field">Grass airfield</option>
+          <option value="carrier">Aircraft Carrier</option>
+          <option value="kennedy">Kennedy Space Center</option>
+          <option value="valley">Alpine Valley</option>
+        </select>
+      </label>
       <h2>Wind</h2>
       <div id="winds" class="seg"></div>
       <div id="windset">
@@ -90,7 +98,7 @@
         <span>Nose</span><span><kbd id="k-up">↓</kbd> up <kbd id="k-down">↑</kbd> down</span>
         <span>Roll</span><span><kbd>←</kbd> <kbd>→</kbd></span>
         <span>Rudder, steering</span><span><kbd>A</kbd> <kbd>D</kbd></span>
-        <span>Flaps</span><span><kbd>F</kbd> on models that have them; glider: airbrakes</span>
+        <span>Flaps / action</span><span><kbd>F</kbd> Flaps, glider brakes, Harrier hover or 747 shuttle release</span>
         <span>Motor off</span><span><kbd>M</kbd></span>
         <span>Camera</span><span><kbd>C</kbd> next, or <kbd>1</kbd> to <kbd>7</kbd></span>
         <span></span><span>1 ground, 2 chase, 3 high chase, 4 onboard, 5 wing, 6 from above, 7 fly-by</span>

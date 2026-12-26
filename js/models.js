@@ -1,5 +1,7 @@
 // The aircraft: numbers for the physics and text for the menu. Lengths in metres, mass in kg, angles in degrees.
 // Body axes: x right, y up, z back, so the nose points along -z. The centre of gravity is the origin.
+const turbine = (thrust, lag = 0.55) => ({ jet: true, thrust, pitchSpeed: 95, prop: 0.1, down: 0, torque: 0, lag });
+const tricycle = (y, nose, track, main) => [[0, -y, -nose, 1], [-track, -y, main, 0], [track, -y, main, 0]];
 export const MODELS = [
   {
     id: 'trainer', name: 'Trainer', kind: 'Hochdecker', type: 'plane',
@@ -146,6 +148,67 @@ export const MODELS = [
     drag: [0.14, 0.12, 0.06], minutes: 8,
     wheels: [[-0.13, -0.19, -0.16, 0], [0.13, -0.19, -0.16, 0], [-0.13, -0.19, 0.16, 0], [0.13, -0.19, 0.16, 0]],
     nose: [0, -0.04, -0.34], end: [0, 0.06, 0.72], belly: -0.1, eye: [0, -0.02, -0.38],
+  },
+  {
+    id: 'tomcat', name: 'F-14 Tomcat', kind: 'Swing wing', group: 'mil', type: 'plane', level: 'Hard',
+    desc: 'Twin turbines. The wings sweep back with airspeed and spread again as you slow for the deck.',
+    mass: 3.1, inertia: [0.24, 0.36, 0.14], cruise: 22, assist: true, coordinate: true, variableSweep: true, previewLength: 1.75,
+    wing: { span: 1.68, chord: 0.38, y: 0.04, z: 0, dihedral: 1, camber: 1, stall: 17, cd0: 0.013, taper: 0.4, sweep: 0.18 },
+    tail: { area: 0.116, ar: 3.5, y: 0, z: 0.67, wash: 0, sweep: 0.38 },
+    fin: { area: 0.055, ar: 1.35, y: 0.14, z: 0.59, wash: 0, sweep: 0.5, base: 0.03 },
+    motor: turbine(29), throws: { ail: 11, ele: 9, rud: 22, flap: 20, mix: 7 },
+    drag: [0.1, 0.09, 0.012], minutes: 6, start: 54, far: 700,
+    wheels: tricycle(0.19, 0.46, 0.16, 0.075), nose: [0, 0, -0.94], end: [0, 0.3, 0.8], belly: -0.09, eye: [0, 0.17, -0.53],
+  },
+  {
+    id: 'a10', name: 'A-10', kind: 'Twin jet', group: 'mil', type: 'plane', level: 'Easy',
+    desc: 'Thunderbolt II. Broad straight wings, twin rear engines and generous flaps for slow approaches.',
+    mass: 2.6, inertia: [0.17, 0.31, 0.17], cruise: 14, assist: true, coordinate: true,
+    wing: { span: 1.78, chord: 0.34, y: -0.04, z: -0.005, dihedral: 4, camber: 3, stall: 17, cd0: 0.017, taper: 0.68 },
+    tail: { area: 0.11, ar: 4.5, y: 0.04, z: 0.73, wash: 0 },
+    fin: { area: 0.047, ar: 1.45, y: 0.13, z: 0.72, wash: 0, base: -0.025 },
+    motor: turbine(22), throws: { ail: 14, ele: 11, rud: 25, flap: 32, mix: 10 },
+    drag: [0.09, 0.09, 0.02], minutes: 8, start: 40,
+    wheels: tricycle(0.19, 0.39, 0.26, 0.065), nose: [0, 0, -0.71], end: [0, 0.19, 0.85], belly: -0.085, eye: [0, 0.17, -0.4],
+  },
+  {
+    id: 'harrier', name: 'AV-8B', kind: 'VTOL', group: 'mil', type: 'plane', level: 'Hard',
+    desc: 'Harrier. Press F for vertical flight. Centre the throttle to hover. Above 10 m, press F again and add power to accelerate.',
+    mass: 2.4, inertia: [0.15, 0.21, 0.065], cruise: 19, assist: true, coordinate: true, vectoring: true, previewLength: 1.45,
+    wing: { span: 1.12, chord: 0.45, y: 0.055, z: 0, dihedral: -5, camber: 1.6, stall: 17, cd0: 0.013, taper: 0.4, sweep: 0.16 },
+    tail: { area: 0.085, ar: 3.2, y: 0.015, z: 0.63, wash: 0, sweep: 0.28 },
+    fin: { area: 0.055, ar: 1.3, y: 0.15, z: 0.56, wash: 0, sweep: 0.5, base: 0.04 },
+    motor: turbine(35, 0.33), throws: { ail: 11, ele: 9, rud: 22, flap: 0 },
+    drag: [0.08, 0.08, 0.015], minutes: 6, start: 42, far: 600,
+    wheels: tricycle(0.175, 0.38, 0.105, 0.075), nose: [0, 0, -0.74], end: [0, 0.28, 0.74], belly: -0.08, eye: [0, 0.19, -0.43],
+  },
+  // ---------- NASA ----------
+  {
+    id: 'enterprise', name: 'Enterprise', kind: 'Shuttle', group: 'nasa', type: 'plane', level: 'Hard',
+    desc: 'Space Shuttle Enterprise. Glide to the runway without power. The gear lowers on approach and the drag chute opens on touchdown.',
+    mass: 2.1, inertia: [0.14, 0.2, 0.06], cruise: 18, assist: true, coordinate: true, pitchRange: [15, 20], orbiter: true, previewLength: 1.45,
+    wing: { span: 1.04, chord: 0.73, y: -0.056, z: 0, dihedral: 0, camber: 1, stall: 20, cd0: 0.015, taper: 0.17, sweep: 0.3 },
+    tail: { area: 0.085, ar: 3, y: -0.055, z: 0.52, wash: 0 },
+    fin: { area: 0.055, ar: 1.3, y: 0.2, z: 0.48, wash: 0, sweep: 0.56, base: 0.08 },
+    throws: { ail: 11, ele: 15, rud: 24, flap: 0 }, drag: [0.1, 0.1, 0.011],
+    wheels: tricycle(0.185, 0.41, 0.16, 0.09), nose: [0, 0, -0.8], end: [0, 0.33, 0.66], belly: -0.085, eye: [0, 0.18, -0.52],
+  },
+  {
+    id: 'sca', name: 'Boeing 747', kind: 'Carrier', group: 'nasa', type: 'plane', level: 'Hard',
+    desc: 'Shuttle Carrier Aircraft. Climb above 15 m, level out and press F to release Enterprise. You take control of the shuttle.',
+    mass: 5.2, inertia: [0.64, 0.9, 0.43], cruise: 20, assist: true, coordinate: true, payload: 'enterprise', previewLength: 2.4,
+    wing: { span: 2.36, chord: 0.55, y: -0.05, z: -0.005, dihedral: 5, camber: 2.2, stall: 16, cd0: 0.014, taper: 0.28, sweep: 0.37 },
+    tail: { area: 0.2, ar: 4, y: 0.06, z: 1.05, wash: 0, sweep: 0.45 },
+    fin: { area: 0.108, ar: 1.55, y: 0.23, z: 1, wash: 0, sweep: 0.52, base: 0.08 },
+    motor: turbine(49, 0.7), throws: { ail: 12, ele: 15, rud: 23, flap: 0 },
+    drag: [0.17, 0.16, 0.029], minutes: 7, start: 54, far: 750,
+    wheels: tricycle(0.235, 0.78, 0.2, 0.1), nose: [0, 0, -1.32], end: [0, 0.45, 1.28], belly: -0.12, eye: [0, 0.22, -1.06],
+  },
+  {
+    id: 'saturn', name: 'Saturn V', kind: 'Rocket', group: 'nasa', type: 'rocket', level: 'Easy',
+    desc: 'Hold W to ignite. Three stages burn and separate automatically. Use the sticks to steer during ascent. Reset with R after burnout.',
+    mass: 3.6, length: 2.4, eye: [0, 1.23, 0], tilt: Math.PI / 2,
+    stages: [{ duration: 3.5, mass: 3.6, thrust: 66, base: -1.2 }, { duration: 3, mass: 1.8, thrust: 27, base: -0.25 }, { duration: 2.5, mass: 0.78, thrust: 11, base: 0.46 }],
   },
 ];
 export const modelById = id => MODELS.find(m => m.id === id) || MODELS[0];

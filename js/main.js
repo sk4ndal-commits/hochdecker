@@ -5,7 +5,7 @@ import { MODELS, modelById } from './models.js';
 import { WINDS, Wind } from './wind.js';
 import { Craft, STEP } from './physics.js';
 import { buildCraft, animate } from './build.js';
-import { PILOT, heightAt, hitsSolid, pilot, updateField, aimSun } from './field.js';
+import { PILOT, heightAt, hitsSolid, pilot, setLocation, locationId, updateField, aimSun } from './field.js';
 import { initViews, placeView, freshView, VIEWS } from './views.js';
 import { updateMarker } from './marker.js';
 import { updateSoaring, resetSoaring } from './soaring.js';
@@ -15,21 +15,95 @@ import { updateHud, banner, clearBanner, hint, clearTrail } from './hud.js';
 
 const V3 = THREE.Vector3, pos = new V3(), quat = new THREE.Quaternion(), prev = { p: [0, 0, 0], q: [0, 0, 0, 1] };
 let mesh = null, debris = [], acc = 0, last = 0, crashT = 0, flown = 0, airborne = false, touchV = 0, warned = 0, menuA = 0.6, tipT = 0;
-G.wind = new Wind(profile.wind.speed, profile.wind.from, profile.wind.gust); G.wind.setThermals(profile.wind.lift, heightAt);
+G.wind = new Wind(profile.wind.speed, profile.wind.from, profile.wind.gust); setLocation(profile.location, G.wind);
+G.wind.setThermals(profile.wind.lift, heightAt);
 
 // ---------- model and start position ----------
-function dropMesh() { if (mesh) { scene.remove(mesh); mesh.traverse(o => { o.geometry?.dispose(); o.material?.map?.dispose(); }); mesh = null; } debris.forEach(d => scene.remove(d.o)); debris = []; }
+const detached = [];
+function disposeModel(o) {
+  scene.remove(o);
+  o.traverse(child => { child.geometry?.dispose(); child.material?.map?.dispose(); });
+}
+function dropMesh() {
+  if (mesh) disposeModel(mesh);
+  for (const { o } of [...debris, ...detached]) disposeModel(o);
+  debris = []; detached.length = 0;
+}
 function selectModel(id) {
-  G.model = modelById(id); profile.model = G.model.id;
-  G.craft = new Craft(G.model, { ground: heightAt, wind: G.wind }); toRunway();
+  profile.model = modelById(id).id;
+  toRunway();
+}
+function createCraft(model) {
+  return new Craft(model, { ground: heightAt, wind: G.wind, carrier: locationId === 'carrier', waterLevel: locationId === 'valley' ? -1 : undefined });
 }
 function toRunway() {
-  dropMesh(); mesh = buildCraft(G.model); scene.add(mesh);
-  const c = G.craft, right = Math.sin(profile.wind.from * Math.PI / 180) >= 0 ? 1 : -1; // take off into the wind
-  if (c.heli) c.reset(0, 0, 0); else c.reset(-right * (G.model.start || 22), 0, -right * Math.PI / 2);
+  dropMesh();
+  G.model = modelById(profile.model);
+  const c = G.craft = createCraft(G.model);
+  mesh = buildCraft(G.model); scene.add(mesh);
+  const right = c.carrier || Math.sin(profile.wind.from * Math.PI / 180) >= 0 ? 1 : -1;
+  const heading = -right * Math.PI / 2;
+  if (c.rocket) c.reset(0, locationId === 'kennedy' ? -16 : 0);
+  else if (c.spec.orbiter) {
+    c.launch(26, c.spec.cruise, heading);
+    const wind = G.wind.at(20);
+    c.v[0] += wind[0]; c.v[2] += wind[2];
+    c.p[0] = -right * clamp(118 + right * wind[0] * 6, 65, 165);
+    c.p[2] = -wind[2] * 6;
+    mesh.userData.up = true; mesh.userData.fold = 1;
+  } else if (c.heli) c.reset();
+  else c.reset(-right * (c.carrier ? 54 : G.model.start || 22), 0, heading);
   c.beginner = profile.settings.beginner; resetSticks(); clearTrail(); clearBanner(); resetSoaring(c); c.climb = 0;
   Object.assign(prev, { p: c.p.slice(), q: c.q.slice() }); acc = 0; crashT = 0; flown = 0; airborne = false; tipT = 0; freshView();
+  if (G.state !== 'menu') refresh();
 }
+// Separate in the carrier aircraft's frame and keep flying the orbiter.
+// The saved model stays the 747 so reset always starts with the pair.
+function releaseShuttle() {
+  const carrier = G.craft;
+  if (carrier.onGround || carrier.height < 15 || carrier.air < 13 || carrier.up()[1] < 0.85) {
+    banner('Hold release', 'Level out above 15 m at 47 km/h or more'); return;
+  }
+  mesh.position.set(...carrier.p); mesh.quaternion.set(...carrier.q);
+  const shuttle = mesh.userData.shuttle;
+  scene.attach(shuttle);
+  carrier.beginner = true;
+  detached.push({ o: mesh, age: 0, aircraft: carrier });
+  mesh = shuttle;
+  G.model = modelById(carrier.spec.payload);
+  const c = G.craft = createCraft(G.model);
+  c.beginner = carrier.beginner;
+  c.p = mesh.position.toArray(); c.q = carrier.q.slice(); c.v = carrier.v.slice(); c.v[1] += 1.8;
+  c.onGround = false; c.air = carrier.air; c.height = carrier.height; c.climb = c.v[1];
+  mesh.userData.fold = 1; mesh.userData.up = true;
+  prev.p = c.p.slice(); prev.q = c.q.slice();
+  refresh(); banner('Enterprise released', 'Glide to the runway');
+}
+
+function separateStage(c, stage) {
+  mesh.position.set(...c.p); mesh.quaternion.set(...c.q);
+  const o = mesh.userData.stages[stage];
+  scene.attach(o);
+  detached.push({ o, v: new V3(...c.v).add(new V3(0, -2, 0)), age: 0 });
+  banner('Stage ' + (stage + 1) + ' separated', 'Stage ' + (stage + 2) + ' ignition', 1.4);
+}
+function updateDetached(dt) {
+  for (let i = detached.length - 1; i >= 0; i--) {
+    const d = detached[i]; d.age += dt;
+    const p = d.o.position;
+    if (d.aircraft) {
+      const c = d.aircraft;
+      const n = Math.ceil(dt / STEP);
+      for (let j = 0; j < n; j++) c.step({ thr: c.trimmed.thr, ail: 0.55, ele: d.age < 1 ? -0.15 : 0 }, dt / n);
+      p.set(...c.p); d.o.quaternion.set(...c.q); animate(d.o, c, dt);
+    } else {
+      d.v.y -= 9.81 * dt; d.o.rotateZ(dt * 0.9);
+      p.addScaledVector(d.v, dt);
+    }
+    if (d.age > 15 || d.aircraft?.crashed || p.y < heightAt(p.x, p.z)) { disposeModel(d.o); detached.splice(i, 1); }
+  }
+}
+
 function crash() {
   const c = G.craft; crashT = 3.2; sfx.crash(camera.position.distanceTo(pos)); banner('Crashed', 'Back to the runway in a moment');
   mesh.position.set(...c.p); mesh.quaternion.set(...c.q); mesh.updateMatrixWorld(true);
@@ -51,14 +125,15 @@ function updateDebris(dt) {
 
 // ---------- flying ----------
 function fly(dt) {
-  const c = G.craft; readInput(dt);
+  readInput(dt); const c = G.craft; updateDetached(dt);
   if (c.crashed) { updateDebris(dt); if ((crashT -= dt) <= 0) toRunway(); return; }
   acc = Math.min(acc + dt, 0.1);
   while (acc >= STEP) {
-    prev.p = c.p.slice(); prev.q = c.q.slice(); const was = c.onGround;
+    prev.p = c.p.slice(); prev.q = c.q.slice(); const was = c.onGround, stage = c.stage;
     G.wind.step(STEP); c.step(G.sticks); acc -= STEP;
+    if (c.rocket && stage !== c.stage && c.running) separateStage(c, stage);
     if (!was && c.onGround && airborne) { touchV = c.touch; if (c.touch > 0.25) sfx.touch(c.touch); }
-    if (!c.crashed && c.p[1] < 60 && hitsSolid(c.p)) c.crash();
+    if (!c.crashed && c.height < 60 && hitsSolid(c.p)) c.crash();
     if (c.crashed) { crash(); return; }
   }
   c.climb = lerp(c.climb || 0, c.v[1], 1 - Math.exp(-dt * 2.5)); G.flown = flown;
@@ -72,12 +147,19 @@ function fly(dt) {
   tipT = slow && c.height < 0.6 && c.up()[1] < 0.5 ? tipT + dt : 0;
   const dist = Math.hypot(c.p[0] - PILOT.x, c.p[2] - PILOT.z);
   if (dist > 1000) { toRunway(); banner('Signal lost', 'It flew out of range', 3); }
-  if (c.battery < 0.2 && warned !== 1 && c.battery > 0) { warned = 1; sfx.beep(); banner(c.motor.jet ? 'Fuel low' : 'Battery low', 'Time to land'); } else if (c.battery > 0.5) warned = 0;
-  hint(c.height > 3 && c.climb < -2.5 && c.height / -c.climb < 2.6 && !c.heli ? 'Ground close. Pull up.' : advice(c, dist));
+  if (!c.rocket && c.battery < 0.2 && warned !== 1 && c.battery > 0) { warned = 1; sfx.beep(); banner(c.motor.jet ? 'Fuel low' : 'Battery low', 'Time to land'); } else if (c.battery > 0.5) warned = 0;
+  hint(!c.rocket && !c.hover && c.height > 3 && c.climb < -2.5 && c.height / -c.climb < 2.6 && !c.heli ? 'Ground close. Pull up.' : advice(c, dist));
 }
 function advice(c, dist) {
   const key = !isTouch && !status.pad;
-  if (status.locked) return 'Pull the throttle all the way down to unlock the motor';
+  if (status.locked && !c.spec.orbiter) return 'Pull the throttle all the way down to unlock the motor';
+  if (c.rocket) return c.onGround ? (c.cut ? 'Motor off' : key ? 'Hold W to launch' : 'Raise throttle to launch') :
+    c.running ? 'Stage ' + (c.stage + 1) + ' burning' : 'Burnout. Reset for another launch.';
+  if (c.spec.orbiter) return c.chute ? 'Drag chute deployed' : 'Unpowered glide. Flare just above the runway.';
+  if (c.hover && !c.cut && c.battery > 0) return key ? 'W / S to climb or descend. F for forward flight.' : 'Centre throttle to hover';
+  if (c.spec.payload && c.height >= 15 && !c.cut && c.battery > 0) return key ? 'Level out and press F to release Enterprise' : 'Level out to release Enterprise';
+  if (c.catapult === 'ready' && !c.cut) return 'Full throttle for catapult launch';
+  if (c.wire) return 'Wire caught';
   if (tipT > 1) return key ? 'Tipped over. Press R to set it back on the runway.' : 'Tipped over. Reset to set it back on the runway.';
   if (c.battery <= 0) return c.heli ? 'Battery empty' : `${c.motor.jet ? 'Fuel' : 'Battery'} empty. Glide it down.`;
   if (c.cut && !c.tow) return key ? 'Motor off. Press M to switch it back on.' : 'Motor off';
@@ -100,7 +182,10 @@ const second = new THREE.PerspectiveCamera(50, 1.6, 0.05, 4000), look = new V3()
 function updateCamera(dt) {
   if (G.state !== 'menu') { placeView(camera, profile.view, pos, quat, dt, 0); return; }
   // the chosen model turns slowly in front of the camera, to the right of the menu
-  const c = G.craft, size = c.quad ? 0.62 : c.heli ? G.model.rotor.r * 2.27 : Math.min(G.model.wing.span, 2.1), wide = innerWidth > 760, r = wide ? size * 2.5 : size * 3.2;
+  const c = G.craft, m = G.model, wide = innerWidth > 760;
+  const size = c.quad ? 0.62 : c.heli ? m.rotor.r * 2.27 : c.rocket ? m.length :
+    Math.max(Math.min(m.wing.span, 2.1), m.previewLength || 0);
+  const r = wide ? size * 2.5 : size * 3.2;
   menuA += dt * 0.16; camera.up.set(0, 1, 0); camera.position.set(Math.cos(menuA) * r, (c.quad ? 0.3 : 0.42) + size * 0.12, Math.sin(menuA) * r).add(pos);
   look.copy(pos); if (wide) look.addScaledVector(want.set(-Math.sin(menuA), 0, Math.cos(menuA)), size * 0.36); else look.y -= size * 0.55; camera.lookAt(look);
   if (camera.fov !== 32) { camera.fov = 32; camera.updateProjectionMatrix(); } freshView();
@@ -121,13 +206,14 @@ const FROM = ['ahead', 'ahead right', 'the right', 'behind right', 'behind', 'be
 function setWind() { const w = profile.wind; G.wind.set(w.speed, w.from, w.gust); G.wind.setThermals(w.lift, heightAt); save(); refresh(); }
 function refresh() {
   const w = profile.wind, s = profile.settings, m = G.model;
+  $('location').value = locationId;
   for (const b of document.querySelectorAll('#models button')) { b.classList.toggle('on', b.dataset.id === m.id); b.setAttribute('aria-pressed', b.dataset.id === m.id); } $('mdesc').textContent = m.desc;
   for (const b of $('winds').children) { const p = WINDS.find(x => x.id === b.dataset.id); b.classList.toggle('on', p.speed === w.speed && (p.gust === w.gust || !p.speed)); }
-  $('w-speed').value = w.speed; $('w-gust').value = w.gust; $('w-from').value = w.from; $('w-lift').value = w.lift; $('o-lift').textContent = `${Math.round(w.lift * 100)}%`; for (const [id, on] of [['c-time', m.winch], ['c-thr', !m.winch], ['c-bat', !m.winch]]) $(id).hidden = !on;
+  $('w-speed').value = w.speed; $('w-gust').value = w.gust; $('w-from').value = w.from; $('w-lift').value = w.lift; $('o-lift').textContent = `${Math.round(w.lift * 100)}%`; for (const [id, on] of [['c-time', m.winch || m.orbiter], ['c-thr', !m.winch && !m.orbiter], ['c-bat', !m.winch && !m.orbiter]]) $(id).hidden = !on;
   $('o-speed').textContent = `${w.speed} m/s`; $('o-gust').textContent = `${Math.round(w.gust * 100)}%`; $('o-from').textContent = `${FROM[Math.round(w.from / 45) % 8]}`;
   $('s-beginner').checked = s.beginner; $('s-zoom').checked = s.zoom; $('s-line').checked = s.line; $('s-inset').checked = s.inset; $('inset').classList.toggle('on', s.inset); $('insetname').textContent = profile.view === 'pilot' ? 'Chase' : 'From the ground'; $('s-up').checked = s.upIsUp; $('k-up').textContent = s.upIsUp ? '↑' : '↓'; $('k-down').textContent = s.upIsUp ? '↓' : '↑'; $('s-expo').value = s.expo; $('s-vol').value = s.vol; $('o-expo').textContent = `${Math.round(s.expo * 100)}%`; $('o-vol').textContent = `${s.vol}%`;
   for (const b of $('modes').children) b.classList.toggle('on', +b.dataset.mode === s.mode);
-  drawDial(); $('go').textContent = G.paused ? 'Keep flying' : 'Fly'; $('restart').hidden = !G.paused; $('title').textContent = G.paused ? 'Paused' : 'Hochdecker'; $('l-bat').textContent = m.motor?.jet ? 'Fuel' : 'Battery'; $('t-flaps').hidden = !(m.throws?.flap || m.throws?.brake); $('t-flaps').textContent = m.throws?.brake ? 'Brakes' : 'Flaps';
+  drawDial(); $('go').textContent = G.paused ? 'Keep flying' : 'Fly'; $('restart').hidden = !G.paused; $('title').textContent = G.paused ? 'Paused' : 'Hochdecker'; $('l-bat').textContent = m.motor?.jet || G.craft.rocket ? 'Fuel' : 'Battery'; $('t-flaps').hidden = !(m.payload || m.vectoring || m.throws?.flap || m.throws?.brake); $('t-flaps').textContent = m.payload ? 'Release' : m.vectoring ? (G.craft.hover ? 'Forward' : 'Hover') : m.throws?.brake ? 'Brakes' : 'Flaps';
 }
 // The wind seen from above, pilot at the bottom of the runway: drag the handle to where the wind comes from, further out is stronger.
 function drawDial() {
@@ -150,8 +236,13 @@ function pause() {
 }
 function setBeginner(on) { profile.settings.beginner = on; G.craft.beginner = on; if (G.craft.heli && G.state !== 'menu') centreThrottle(); save(); refresh(); }
 function initMenu() {
+  $('location').onchange = e => {
+    G.state = 'menu'; G.paused = false;
+    setLocation(e.target.value, G.wind); profile.location = locationId;
+    toRunway(); save(); refresh();
+  };
   for (const b of $('groups').children) b.onclick = () => showGroup(b.dataset.group);
-  for (const m of MODELS) { const b = document.createElement('button'); b.dataset.id = m.id; b.dataset.group = m.group || 'sport'; const n = document.createElement('b'), s = document.createElement('small'); n.textContent = m.name; s.textContent = `${m.kind}, ${m.level.toLowerCase()}`; const l = document.createElement('div'), size = document.createElement('span'), kg = document.createElement('span'); l.append(n, s); size.textContent = `${(m.type === 'quad' ? m.rotor.arm * 2.83 : m.rotor ? m.rotor.r * 2 : m.wing.span).toFixed(2)} m`; kg.textContent = `${m.mass.toFixed(1)} kg`; b.append(l, size, kg); b.onclick = () => { G.state = 'menu'; G.paused = false; selectModel(m.id); save(); refresh(); }; $('models').append(b); }
+  for (const m of MODELS) { const b = document.createElement('button'); b.dataset.id = m.id; b.dataset.group = m.group || 'sport'; const n = document.createElement('b'), s = document.createElement('small'); n.textContent = m.name; s.textContent = `${m.kind}, ${m.level.toLowerCase()}`; const l = document.createElement('div'), size = document.createElement('span'), kg = document.createElement('span'); l.append(n, s); size.textContent = `${(m.type === 'quad' ? m.rotor.arm * 2.83 : m.rotor ? m.rotor.r * 2 : m.length || m.wing.span).toFixed(2)} m`; kg.textContent = `${m.mass.toFixed(1)} kg`; b.append(l, size, kg); b.onclick = () => { G.state = 'menu'; G.paused = false; selectModel(m.id); save(); refresh(); }; $('models').append(b); }
   for (const w of WINDS) { const b = document.createElement('button'); b.dataset.id = w.id; b.textContent = w.name; b.onclick = () => { profile.wind.speed = w.speed; profile.wind.gust = w.gust; setWind(); }; $('winds').append(b); }
   for (const k of ['speed', 'gust', 'from', 'lift']) $('w-' + k).oninput = e => { profile.wind[k] = +e.target.value; setWind(); };
   const turnDial = e => {
@@ -175,8 +266,17 @@ initInput({
   view: i => { if (G.state === 'fly') setView(VIEWS[i].id); },
   inset: flying(() => { profile.settings.inset = !profile.settings.inset; save(); refresh(); }),
   line: flying(() => { profile.settings.line = !profile.settings.line; save(); refresh(); banner(profile.settings.line ? 'Height line on' : 'Height line off', '', 1); }),
-  flaps: flying(() => { if (G.model.throws?.flap || G.model.throws?.brake) { toggleFlap(); sfx.click(); } }),
-  motor: flying(() => { G.craft.cut = !G.craft.cut; sfx.click(); }),
+  flaps: flying(() => {
+    const c = G.craft;
+    if (c.crashed) return;
+    if (c.spec.payload) return releaseShuttle();
+    if (c.spec.vectoring) {
+      c.hover = !c.hover; c.catapult = null;
+      if (!c.hover) centreThrottle();
+      refresh(); banner(c.hover ? 'Hover' : 'Forward flight', '', 1.2); return;
+    }
+    if (G.model.throws?.flap || G.model.throws?.brake) { toggleFlap(); sfx.click(); } }),
+  motor: flying(() => { if (G.model.orbiter) return; G.craft.cut = !G.craft.cut; sfx.click(); }),
   beginner: flying(() => { setBeginner(!profile.settings.beginner); banner(profile.settings.beginner ? 'Beginner mode on' : 'Beginner mode off', '', 1.4); }),
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && G.state === 'fly') pause(); });

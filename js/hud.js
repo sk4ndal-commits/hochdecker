@@ -1,7 +1,7 @@
 // Everything drawn over the view: numbers, map, stick display, messages.
 import { $, G, clamp } from './core.js';
 import { profile } from './save.js';
-import { PILOT, RUNWAY, groundColor, solids, houses } from './field.js';
+import { PILOT, locationId, groundColor, solids, houses } from './field.js';
 
 const text = (id, s) => { const e = $(id); if (e.textContent !== s) e.textContent = s; };
 let bannerT = 0;
@@ -22,12 +22,12 @@ export function updateHud(dt, viewYaw) {
   const w = G.wind.at(10), v = Math.hypot(w[0], w[2]);
   text('h-wspeed', v.toFixed(1)); $('h-arrow').style.transform = `rotate(${Math.atan2(w[0], -w[2]) + viewYaw}rad)`;
   const b = $('h-bat'); b.classList.toggle('low', c.battery < 0.2); b.querySelector('b').textContent = Math.ceil(c.battery * 100);
-  text('h-mode', c.beginner && (c.heli || c.spec.assist) ? 'Beginner mode' : ''); text('h-flap', c.spec.throws?.brake ? (s.flap ? 'Airbrakes' : '') : s.flap ? (s.flap === 1 ? 'Full flaps' : 'Half flaps') : '');
-  const v1 = c.climb || 0, flying = !c.onGround && c.height > 1, dx = PILOT.x - c.p[0], dz = PILOT.z - c.p[2], slowNow = flying && c.slowest && c.air < c.slowest * 1.12, sinking = flying && v1 < -2.5 && c.height / -v1 < 3;
+  text('h-mode', c.beginner && (c.heli || c.spec.assist) ? 'Beginner mode' : ''); text('h-flap', c.rocket ? (c.running ? 'Stage ' + (c.stage + 1) : c.onGround ? 'Ready' : 'Coast') : c.hover ? 'Hover' : c.chute ? 'Drag chute' : c.spec.throws?.brake ? (s.flap ? 'Airbrakes' : '') : s.flap ? (s.flap === 1 ? 'Full flaps' : 'Half flaps') : '');
+  const v1 = c.climb || 0, flying = !c.onGround && c.height > 1, dx = PILOT.x - c.p[0], dz = PILOT.z - c.p[2], slowNow = flying && !c.hover && c.slowest && c.air < c.slowest * 1.12, sinking = flying && v1 < -2.5 && c.height / -v1 < 3;
   text('h-climb', (v1 > 0.05 ? '+' : '') + v1.toFixed(1)); text('h-dist', String(Math.round(Math.hypot(dx, dz)))); $('h-home').style.transform = `rotate(${Math.atan2(dx, -dz) + viewYaw}rad)`;
   $('c-speed').classList.toggle('warn', !!slowNow); text('l-speed', slowNow ? 'Too slow' : 'Airspeed'); $('c-climb').classList.toggle('warn', sinking); text('l-climb', sinking ? 'Sinking fast' : 'Climb');
   if (!document.body.classList.contains('touch')) { drawTape(c, v1); drawHorizon(c); }
-  if (c.tow) { const t = Math.floor(G.flown || 0); text('h-time', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`); }
+  if (c.tow || c.spec.orbiter) { const t = Math.floor(G.flown || 0); text('h-time', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`); }
   drawMap(c); if (!document.body.classList.contains('touch')) drawTx(s);
 }
 // Height scale: the ground, trees and clubhouse drawn to size, the model as a pointer, and where it will be in three seconds.
@@ -54,17 +54,17 @@ function drawHorizon(c) {
   g.restore(); g.strokeStyle = '#ffb347'; g.lineWidth = 6; g.beginPath(); g.moveTo(62, 130); g.lineTo(108, 130); g.lineTo(116, 142); g.moveTo(198, 130); g.lineTo(152, 130); g.lineTo(144, 142); g.stroke(); g.fillStyle = '#ffb347'; g.fillRect(126, 126, 8, 8);
 }
 // The map is painted once from the same rules as the ground, then moved and zoomed to show you and the model.
-const LAND = 1300, PX = 1040; let land = null;
+const LAND = 1300, PX = 1040; let land = null, mapped;
 function paintLand() {
   land = document.createElement('canvas'); land.width = land.height = PX; const g = land.getContext('2d'), im = g.createImageData(PX, PX), s = LAND * 2 / PX;
   for (let j = 0; j < PX; j++) for (let i = 0; i < PX; i++) { const c = groundColor((i + 0.5) * s - LAND, (j + 0.5) * s - LAND), o = (j * PX + i) * 4; im.data[o] = c[0]; im.data[o + 1] = c[1]; im.data[o + 2] = c[2]; im.data[o + 3] = 255; }
   g.putImageData(im, 0, 0); const P = v => (v + LAND) / s;
   g.fillStyle = '#34452b'; for (const t of solids) if (t.r) { g.beginPath(); g.arc(P(t.x), P(t.z), Math.max(1.1, t.r / s * 1.2), 0, 7); g.fill(); }
-  g.fillStyle = '#e4ddd0'; for (const [x, z, w, d, a] of [...houses, [21, 34, 11, 5, 0]]) { g.save(); g.translate(P(x), P(z)); g.rotate(-a); g.fillRect(-w / s / 2 - 0.5, -d / s / 2 - 0.5, w / s + 1, d / s + 1); g.restore(); }
+  g.fillStyle = '#e4ddd0'; for (const [x, z, w, d, a] of houses) { g.save(); g.translate(P(x), P(z)); g.rotate(-a); g.fillRect(-w / s / 2 - 0.5, -d / s / 2 - 0.5, w / s + 1, d / s + 1); g.restore(); }
 }
 let span = 90;
 function drawMap(c) {
-  if (!land) paintLand(); const g = map, S = 380, dx = c.p[0] - PILOT.x, dz = c.p[2] - PILOT.z, far = Math.hypot(dx, dz); span += (Math.max(85, far * 0.72 + 25) - span) * 0.1;
+  if (mapped !== locationId) { paintLand(); mapped = locationId; } const g = map, S = 380, dx = c.p[0] - PILOT.x, dz = c.p[2] - PILOT.z, far = Math.hypot(dx, dz); span += (Math.max(85, far * 0.72 + 25) - span) * 0.1;
   const cx = PILOT.x + dx / 2, cz = PILOT.z - 6 + dz / 2, k = S / 2 / span, X = x => S / 2 + (x - cx) * k, Z = z => S / 2 + (z - cz) * k;
   g.fillStyle = '#6b7348'; g.fillRect(0, 0, S, S); g.drawImage(land, X(-LAND), Z(-LAND), LAND * 2 * k, LAND * 2 * k);
   g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 3; g.beginPath(); trail.forEach(([x, z], i) => i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z))); g.stroke();

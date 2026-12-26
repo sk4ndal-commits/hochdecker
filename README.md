@@ -2,7 +2,22 @@
 
 A small RC model flying simulator in the browser. Plain HTML, ES modules and Three.js; no build step.
 
-Twelve models. Sport: a trainer, a bush plane and a glider (all Hochdecker, high-wing), a biplane, an aerobatic low-wing, a jet, a helicopter and a quadcopter. Military: a P-51 Mustang, a Fieseler Storch, an F-16 and a UH-1 Huey. Fly them from the pilot's spot beside a grass runway, with wind, gusts and thermals. The glider goes up on a winch.
+Fly 18 RC models at the grass airfield, aboard a moving aircraft carrier, at Kennedy Space Center or in an Alpine valley with lakes, forests and ridge lift. Choose the location in the Fly menu. The browser remembers your selection.
+
+- **Sport** — Trainer, bush plane, winch-launched glider, biplane, aerobat, turbine jet, helicopter and quadcopter.
+- **Military** — P-51 Mustang, Fieseler Storch, F-16, UH-1 Huey, F-14 Tomcat, A-10 Thunderbolt II and AV-8B Harrier.
+- **NASA** — Space Shuttle Enterprise, Boeing 747 Shuttle Carrier Aircraft and Saturn V.
+
+## Special controls
+
+- **Aircraft Carrier** — Use full throttle to engage the catapult on powered planes. Land along the centreline from the stern and touch down before the four arresting wires. The pilot moves with the deck, so even calm weather gives a headwind.
+- **Harrier** — Press F before takeoff to point the nozzles down. Hold W to climb, release to hover and hold S to descend. Above 10 m, press F again and add power for forward flight.
+- **Tomcat** — Wing sweep follows airspeed automatically.
+- **Enterprise** — Start on final approach. The landing gear lowers automatically and the drag chute opens on touchdown.
+- **747** — Fly level above 15 m at 47 km/h or more and press F to release Enterprise. You fly the shuttle from there. R resets the pair.
+- **Saturn V** — Hold W to ignite, steer during powered ascent and watch the stages separate. This is a model rocket with a ballistic coast after burnout. R returns it to the pad.
+
+F also maps to the top face button on a standard gamepad or the labelled action button on touchscreens.
 
 **Play:** https://sk4ndal-commits.github.io/hochdecker/
 
@@ -19,6 +34,7 @@ Then open http://localhost:8000. Controls are listed in the menu. Gamepads and U
 - `js/wind.js` wind, gusts, turbulence and thermals
 - `js/soaring.js` birds, winch and cable
 - `js/build.js` aircraft shapes, `js/military.js` paint and markings of the military models, `js/field.js` the airfield
+- `js/scale.js` scale aircraft and Saturn V, `js/locations.js` additional scenery, `js/deck.js` carrier deck operations
 - `js/views.js` the seven cameras, `js/marker.js` the height line, `js/hud.js` instruments and map
 - `js/keys.js` how a key press becomes a smooth stick movement: tune the keyboard feel here
 - `js/input.js` keyboard, gamepad, transmitter and touch
@@ -26,6 +42,6 @@ Then open http://localhost:8000. Controls are listed in the menu. Gamepads and U
 ## Test
     npm test
 
-Flies every model in Node: level flight, glide, stall, take-off, gusts, hover and landing.
+Flies every model in Node: level flight, glide, stall, take-off, gusts, hover landing, wing sweep, vertical flight, staging, drag chute and deck operations.
 
 Uses [Three.js](https://threejs.org) r128 (MIT) and the [Barlow](https://github.com/jpt/barlow) typeface (SIL Open Font License, see `vendor/fonts/OFL.txt`), both in `vendor/`, so it runs offline.

@@ -1,7 +1,7 @@
 // Settings kept in this browser.
 const KEY = 'planes-profile';
 const defaults = {
-  model: 'trainer', view: 'pilot',
+  model: 'trainer', location: 'field', view: 'pilot',
   wind: { speed: 2.5, from: 60, gust: 0.25, lift: 0.6 },
   settings: { beginner: true, mode: 2, zoom: true, line: true, inset: !matchMedia('(pointer: coarse)').matches, upIsUp: false, expo: 0.3, vol: 70 },
   pads: {}, best: {},

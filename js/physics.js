@@ -1,6 +1,7 @@
 // Flight physics for planes and the helicopter. Plain numbers and arrays, no Three.js, so Node can test it.
 // Every wing panel, the tailplane and the fin work out their own airflow, so stalls, spins, damping,
 // dihedral and adverse yaw come out of the geometry instead of being scripted.
+import { deckForces, onDeck } from './deck.js';
 const RAD = Math.PI / 180, RHO = 1.225, GRAV = 9.81;
 export const STEP = 1 / 240;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -30,11 +31,14 @@ export function coeffs(alpha, shift, s, induced = 1) {
 
 export class Craft {
   // ground(x, z) gives the terrain height
-  constructor(spec, { ground = () => 0, wind = null } = {}) {
+  constructor(spec, { ground = () => 0, wind = null, carrier = false, waterLevel = carrier ? -7 : null } = {}) {
     this.spec = spec; this.ground = ground; this.wind = wind;
-    this.heli = spec.type !== 'plane'; // hovers: helicopter or quadcopter
+    this.carrier = carrier; this.waterLevel = waterLevel;
+    this.rocket = spec.type === 'rocket';
+    this.heli = !!spec.rotor; // hovers: helicopter or quadcopter
     this.quad = spec.type === 'quad'; this.motor = spec.motor || { thrust: 0, pitchSpeed: 20, prop: 0.2, down: 0, torque: 0 };
     this.beginner = true;
+    if (this.rocket) { this.reset(); return; }
     this.panels = []; this.points = [];
     if (!this.heli) this.#makePanels();
     this.#makePoints();
@@ -79,17 +83,28 @@ export class Craft {
 
   // Put it on the ground at x, z facing `heading` (radians, 0 looks along -z, positive turns left).
   reset(x = 0, z = 0, heading = 0) {
-    const w = this.spec.wheels, a = w[0], b = w[w.length - 1];
-    const pitch = Math.atan2(b[1] - a[1], Math.abs(b[2] - a[2])) * Math.sign(b[2] - a[2]);
-    this.q = mul([0, Math.sin(heading / 2), 0, Math.cos(heading / 2)], [Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)]);
-    const low = Math.min(...w.map(r => rot(this.q, r)[1]));
-    this.p = [x, this.ground(x, z) - low - 0.011, z];
+    this.hover = false; this.vector = 0; this.sweep = 0; this.chute = false;
+    this.catapult = this.carrier && this.spec.motor && x < -50 ? 'ready' : null;
+    this.approaching = this.wire = false;
     this.v = [0, 0, 0]; this.w = [0, 0, 0];
     this.ctl = { ail: 0, ele: 0, rud: 0, flap: 0 };
     this.thr = 0; this.rpm = 0; this.lift = 0; this.battery = 1; this.cut = false; this.running = false;
     this.crashed = false; this.onGround = true; this.stall = 0; this.thrust = 0; this.time = 0;
     this.vi = 0; this.omega = 0; this.coll = 0; this.hold = 0; this.air = 0; this.slip = 0; this.spot = null; this.push = [0, 0];
-    const L = this.spec.winch?.length; // the winch stands down the runway, straight ahead
+    if (this.rocket) {
+      this.q = [0, 0, 0, 1]; this.stage = 0; this.burn = 0;
+      this.p = [x, this.ground(x, z) + this.spec.length / 2, z];
+      this.height = this.p[1] - this.ground(x, z);
+      return;
+    }
+    for (const pt of this.points) pt.on = false;
+    const w = this.spec.wheels, a = w[0], b = w[w.length - 1];
+    const pitch = Math.atan2(b[1] - a[1], Math.abs(b[2] - a[2])) * Math.sign(b[2] - a[2]);
+    this.q = mul([0, Math.sin(heading / 2), 0, Math.cos(heading / 2)], [Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)]);
+    const low = Math.min(...w.map(r => rot(this.q, r)[1]));
+    this.p = [x, this.ground(x, z) - low - 0.011, z];
+    this.height = -low - 0.011;
+    const L = this.carrier && this.spec.winch ? 114 : this.spec.winch?.length; // the winch stands down the runway, straight ahead
     this.tow = L ? { state: 'ready', p: [x - Math.sin(heading) * L, this.ground(x, z) + 0.2, z - Math.cos(heading) * L], pull: 0 } : null;
   }
 
@@ -98,7 +113,7 @@ export class Craft {
     this.reset(0, 0, heading);
     const a = this.trimmed ? this.trimmed.alpha : 0;
     this.q = mul([0, Math.sin(heading / 2), 0, Math.cos(heading / 2)], [Math.sin(a / 2), 0, 0, Math.cos(a / 2)]);
-    this.p = [0, h, 0]; this.v = [-Math.sin(heading) * speed, 0, -Math.cos(heading) * speed]; if (this.tow) this.tow.state = 'done';
+    this.p = [0, h, 0]; this.height = h; this.v = [-Math.sin(heading) * speed, 0, -Math.cos(heading) * speed]; if (this.tow) this.tow.state = 'done';
     this.rpm = this.trimmed ? this.trimmed.rpm : 0; this.onGround = false;
     if (this.quad) { this.omega = this.spec.rotor.omega; this.running = true; this.coll = 1; }
     else if (this.heli) { this.omega = this.spec.rotor.omega; this.running = true; this.vi = Math.sqrt(this.spec.mass * GRAV / (2 * RHO * Math.PI * this.spec.rotor.r ** 2)); this.coll = this.spec.rotor.pitch[1]; }
@@ -112,7 +127,8 @@ export class Craft {
     const u0 = -va[2], T = m.thrust * this.rpm * (this.rpm - u0 / m.pitchSpeed), disc = Math.PI * m.prop * m.prop / 4;
     const slip = T > 0 && !m.jet ? Math.sqrt(Math.max(u0, 0) ** 2 + 2 * T / (RHO * disc)) - Math.max(u0, 0) : 0;
     const d = m.down * RAD; this.thrust = T;
-    add(s.nose, [0, -T * Math.sin(d), -T * Math.cos(d)]);
+    if (s.vectoring) F[2] -= T * Math.cos(this.vector * Math.PI / 2);
+    else add(s.nose, [0, -T * Math.sin(d), -T * Math.cos(d)]);
     M[2] += T * m.prop * (m.torque ?? 0.07);
     if (m.yaw) M[1] += T * m.yaw * (1 - smooth(4, 11, u0)); // swirling propeller air pushes the tail while it is slow
     const g = 16 * Math.max(h + s.wing.y, 0.02) / s.wing.span, induced = g * g / (1 + g * g);
@@ -126,7 +142,7 @@ export class Craft {
       if (p.part === 'wing') { shift = -p.side * (c.ail * th.ail * RAD * 0.5 + (this.ailTrim || 0)) * p.ail + c.flap * p.flap * th.flap * RAD * 0.42; extra = c.flap * p.flap * (th.brake ? 0.11 : 0.06); if (th.brake) shift -= c.flap * p.flap * 0.09; }
       else if (p.part === 'tail') { shift = (-c.ele * th.ele + c.flap * (th.mix || 0)) * RAD * 0.6; a -= clSum / (nWing || 1) * 1.6 / (Math.PI * this.ar) * induced; }
       else shift = -c.rud * th.rud * RAD * 0.6;
-      const [cl, cd0, sep] = coeffs(a, shift, p, p.part === 'wing' ? induced : 1), cd = cd0 + extra, q = 0.5 * RHO * p.area * V;
+      const [cl, cd0, sep] = coeffs(a, shift, p, p.part === 'wing' ? induced : 1), cd = cd0 + extra, q = 0.5 * RHO * p.area * V * (p.part === 'wing' ? 1 - this.sweep * 0.22 : 1);
       if (p.part === 'wing') { clSum += cl; sepSum += sep; nWing++; }
       const fwd = q * (-vn * cl - u * cd), up = q * (u * cl - vn * cd);
       add(p.r, [p.n[0] * up, p.n[1] * up, -fwd]);
@@ -269,6 +285,46 @@ export class Craft {
     cmd.ele = clamp((want - pitch) * 2.6 - this.w[0] * 0.3 + turn, -0.9, 0.9);
   }
 
+  // Blend reaction control and vectored lift into wing-borne flight as the nozzles turn.
+  #vectorThrust(F, M, dt, h) {
+    const s = this.spec, k = Math.sin(this.vector * Math.PI / 2);
+    const [pitch, roll] = this.#levelRates(this.ctl, 20 * RAD, dt);
+    const rates = [pitch, -this.ctl.rud * 1.8, -roll];
+    for (let i = 0; i < 3; i++) M[i] = lerp(M[i], (rates[i] - this.w[i]) * s.inertia[i] * 14, k * Math.min(1, this.rpm * 2));
+    const climb = Math.max(-0.4 - h * 0.65, (this.thr - 0.5) * 9);
+    const target = s.mass * (GRAV + 3 * (climb - this.v[1])) / Math.max(0.6, this.up()[1]);
+    const available = s.motor.thrust * this.rpm ** 2;
+    F[1] += k * clamp(target - F[1], 0, available);
+  }
+
+  #rocketStep(dt, wind) {
+    const { stages } = this.spec;
+    if (this.onGround && (this.thr < 0.8 || this.cut)) return;
+    this.onGround = false;
+    if (this.cut) this.stage = stages.length;
+    let motor = stages[this.stage];
+    if (motor && (this.burn += dt) >= motor.duration) {
+      this.burn -= motor.duration;
+      motor = stages[++this.stage];
+    }
+    this.running = !!motor; this.rpm = motor ? 1 : 0;
+    this.thrust = motor?.thrust || 0;
+    this.battery = motor ? (stages.length - this.stage - this.burn / motor.duration) / stages.length : 0;
+    // The flight controller limits tilt, with a neutral stick commanding vertical thrust.
+    const tilt = motor ? 0.32 : 0;
+    this.w[0] += (this.ctl.ele * tilt - this.w[0]) * dt * 3;
+    this.w[2] += ((this.ctl.ail + this.ctl.rud) * -tilt - this.w[2]) * dt * 3;
+    const a = Math.hypot(...this.w), k = a ? Math.sin(a / 2) / a : 0;
+    this.q = [...this.w.map(v => v * k), Math.cos(a / 2)];
+    const axis = this.up(), mass = (motor || stages.at(-1)).mass;
+    for (let i = 0; i < 3; i++) {
+      const v = this.v[i] - wind[i];
+      this.v[i] += ((axis[i] * this.thrust - 0.012 * v * Math.abs(v)) / mass - (i === 1 ? GRAV : 0)) * dt;
+      this.p[i] += this.v[i] * dt;
+    }
+    if (this.v[1] < 0 && this.height + (motor || stages.at(-1)).base <= 0) this.crash();
+  }
+
   // Advance one fixed step. inp: thr 0..1, ail / ele / rud -1..1 (right, stick back, right), flap 0..1
   step(inp, dt = STEP) {
     if (this.crashed) return;
@@ -276,7 +332,7 @@ export class Craft {
     this.time += dt; this.height = h;
     const lag = Math.min(1, dt / 0.04); // servo speed
     const cmd = { ail: inp.ail || 0, ele: inp.ele || 0, rud: inp.rud || 0 };
-    if (s.assist && this.beginner && (!this.onGround || this.tow?.state === 'pull')) this.#stabilise(cmd, h);
+    if (!this.hover && s.assist && this.beginner && (!this.onGround || this.tow?.state === 'pull')) this.#stabilise(cmd, h);
     for (const k of ['ail', 'ele', 'rud']) this.ctl[k] += (clamp(cmd[k], -1, 1) - this.ctl[k]) * lag;
     this.ctl.flap += clamp((inp.flap || 0) - this.ctl.flap, -dt * 0.8, dt * 0.8);
     this.thr = clamp(inp.thr || 0, 0, 1);
@@ -289,14 +345,21 @@ export class Craft {
     }
     const va = rot(this.q, this.v.map((v, i) => v - wind[i]), true);
     this.air = Math.hypot(...va); this.slip = va[0] / Math.max(this.air, 3);
+    if (this.rocket) return this.#rocketStep(dt, wind);
+    if (s.variableSweep) this.sweep += clamp(smooth(22, 35, this.air) - this.sweep, -dt, dt);
+    if (s.vectoring) {
+      if (this.hover && this.onGround && Math.hypot(...this.v) < 0.5) this.vector = 1;
+      else this.vector += clamp(Number(this.hover) - this.vector, -dt / 3, dt / 2);
+    }
     let F, M, load;
     if (this.heli) {
       [F, M] = (this.quad ? this.#quadAero : this.#heliAero).call(this, va, this.w, h, { thr: this.thr, ail: this.ctl.ail, ele: this.ctl.ele, rud: this.ctl.rud }, dt);
       load = this.power * 2.2 + (this.running ? 0.25 : 0);
     } else {
-      const top = this.battery < 0.05 ? this.battery / 0.05 : 1, target = this.cut ? 0 : this.thr ** 0.7 * top;
+      const top = this.battery < 0.05 ? this.battery / 0.05 : 1, target = this.cut || !s.motor ? 0 : lerp(this.thr ** 0.7, 1, this.vector) * top;
       this.rpm += (target - this.rpm) * Math.min(1, dt / (this.motor.lag || 0.14));
       [F, M] = this.#planeAero(va, this.w, h, this.wind ? this.wind.roll + twist : 0);
+      if (this.vector) this.#vectorThrust(F, M, dt, h);
       load = s.motor ? this.rpm ** 2.5 * 1.8 : 0;
     }
     this.battery = Math.max(0, this.battery - load * dt / ((s.minutes || 9) * 60));
@@ -306,7 +369,14 @@ export class Craft {
       this.#winch(W, M, h); // a helper holds the wing level until it has speed
       if (this.tow.state !== 'done' && this.onGround) M[2] -= (rot(this.q, [1, 0, 0])[1] * 14 + this.w[2] * 2.5) * (1 - smooth(5, 8, this.air));
     }
+    const wasFlying = !this.onGround;
     this.#contacts(W, M, dt);
+    if (this.carrier && !this.heli) deckForces(this, W, dt);
+    if (s.orbiter && this.onGround && wasFlying && this.air > 4) this.chute = true;
+    if (this.chute) {
+      const speed = Math.hypot(this.v[0], this.v[2]);
+      for (const i of [0, 2]) W[i] -= this.v[i] * (0.09 * speed + 1);
+    }
     if (this.crashed) return;
     for (let i = 0; i < 3; i++) { this.v[i] += W[i] / s.mass * dt; this.p[i] += this.v[i] * dt; }
     const I = s.inertia, gy = cross(this.w, this.w.map((x, i) => x * I[i]));
@@ -319,8 +389,10 @@ export class Craft {
   #contacts(W, M, dt) {
     const s = this.spec; this.onGround = false;
     for (const pt of this.points) {
-      const r = rot(this.q, pt.r), x = this.p[0] + r[0], z = this.p[2] + r[2], depth = this.ground(x, z) - (this.p[1] + r[1]);
+      const r = rot(this.q, pt.r), x = this.p[0] + r[0], z = this.p[2] + r[2], ground = this.ground(x, z), depth = ground - (this.p[1] + r[1]);
       if (depth <= 0) { pt.on = false; continue; }
+      // Water and the vertical sides of the hull cannot support a landing.
+      if (ground === this.waterLevel || (this.carrier && onDeck(x, z) && depth > 0.3)) { this.crash(); return; }
       const vr = rot(this.q, cross(this.w, pt.r)), v = [this.v[0] + vr[0], this.v[1] + vr[1], this.v[2] + vr[2]], speed = Math.hypot(v[0], v[2]);
       if (!pt.on) {
         this.touch = Math.max(0, -v[1]);

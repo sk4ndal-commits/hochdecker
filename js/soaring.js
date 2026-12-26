@@ -27,13 +27,13 @@ const paint = c => new THREE.MeshStandardMaterial({ color: hue(c), roughness: 0.
 const N = 24, line = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3)), new THREE.LineBasicMaterial({ color: 0x33383a, transparent: true, opacity: 0.75 }));
 line.frustumCulled = false; line.visible = false; scene.add(line);
 const chute = new THREE.Mesh(new THREE.SphereGeometry(0.5, 18, 8, 0, 6.3, 0, 1.3), new THREE.MeshLambertMaterial({ color: hue(0xc4481c), side: THREE.DoubleSide })); chute.visible = false; scene.add(chute);
-let block = null, drop = null;
+let block = null, obstacles = null, drop = null;
 const end = new THREE.Vector3(), a = new THREE.Vector3();
 
 export function resetSoaring(c) {
-  if (block) { solids.splice(solids.indexOf(block), 1); block = null; }
+  if (block) { obstacles.splice(obstacles.indexOf(block), 1); block = null; }
   drop = null; chute.visible = false; winch.visible = !!c.tow; line.visible = !!c.tow;
-  if (c.tow) { const p = c.tow.p; winch.position.set(p[0], heightAt(p[0], p[2]), p[2]); winch.rotation.y = Math.atan2(p[0] - c.p[0], p[2] - c.p[2]); block = { x: p[0], z: p[2], hx: 0.4, hz: 0.45, h: 0.7 }; solids.push(block); }
+  if (c.tow) { const p = c.tow.p; winch.position.set(p[0], heightAt(p[0], p[2]), p[2]); winch.rotation.y = Math.atan2(p[0] - c.p[0], p[2] - c.p[2]); obstacles = solids; block = { x: p[0], z: p[2], hx: 0.4, hz: 0.45, h: 0.7 }; solids.push(block); }
 }
 export function updateSoaring(dt, wind, c, pos, quat) {
   flocks.forEach((f, i) => {

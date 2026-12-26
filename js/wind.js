@@ -52,6 +52,6 @@ export class Wind {
   // wind velocity at height h above the ground
   at(h) {
     const k = Math.pow(Math.min(Math.max(h, 0.15), 60) / 10, 0.18), m = Math.max(0, this.speed + this.slow) * k, up = Math.min(1, h / 6);
-    return [this.dir[0] * m + this.g[0] * k, this.g[1] * up, this.dir[2] * m + this.g[2] * k];
+    return [this.dir[0] * m + this.g[0] * k - (this.deckSpeed || 0), this.g[1] * up, this.dir[2] * m + this.g[2] * k];
   }
 }

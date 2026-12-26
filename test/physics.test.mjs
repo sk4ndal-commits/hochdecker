@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { Craft, STEP, rot } from '../js/physics.js';
 import { MODELS, modelById } from '../js/models.js';
 import { Wind } from '../js/wind.js';
+import { deckHeight, SHIP_SPEED } from '../js/deck.js';
 import { keyStick, moveKey } from '../js/keys.js';
 
 const rng = seed => () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
@@ -163,4 +164,58 @@ test('Storch: flies slower than any other plane and lands in a few metres', () =
 test('Mustang: pulls left on take-off, and a little right rudder holds it straight', () => {
   const run = rud => { const c = new Craft(modelById('mustang')); fly(c, 1.6, { thr: 1, rud }); return Math.atan2(-c.forward()[0], -c.forward()[2]) * 57.3; };
   const free = run(0), held = run(0.06); assert.ok(free > 3 && free < 40, `free ${free}`); assert.ok(Math.abs(held) < free, `held ${held}`);
+});
+
+test('Tomcat sweeps at speed and spreads the wings when slowing down', () => {
+  const c = new Craft(modelById('tomcat'));
+  c.launch(120, 39); fly(c, 1.5, { thr: 1 });
+  assert.ok(c.sweep > 0.8);
+  fly(c, 8); assert.ok(c.sweep < 0.05 && !c.crashed);
+});
+
+test('Harrier climbs vertically, holds height, then transitions to forward flight', () => {
+  const c = new Craft(modelById('harrier')); c.hover = true;
+  fly(c, 5, { thr: 1 }); fly(c, 2, { thr: 0.5 });
+  const h = c.height;
+  assert.ok(h > 10 && Math.hypot(c.p[0], c.p[2]) < 0.5);
+  fly(c, 3, { thr: 0.5 }); assert.ok(Math.abs(c.height - h) < 0.1);
+  c.hover = false; fly(c, 5, { thr: 1 });
+  assert.ok(c.vector === 0 && !c.crashed && c.p[2] < -50 && c.air > c.spec.cruise);
+});
+
+test('Enterprise deploys the chute only on touchdown and stops on the runway', () => {
+  const c = new Craft(modelById('enterprise'));
+  c.launch(26, 18, -Math.PI / 2); c.p[0] = -118;
+  fly(c, 5, { thr: 1 }); assert.ok(!c.chute && c.thrust === 0);
+  fly(c, 10); assert.ok(c.chute && !c.crashed && Math.abs(c.p[0]) < 60 && speed(c) < 0.5);
+  c.reset(); assert.ok(!c.chute);
+});
+
+test('Saturn V waits on the pad, stages twice, then coasts after burnout', () => {
+  const c = new Craft(modelById('saturn')); fly(c, 4);
+  assert.ok(c.onGround && c.height === c.spec.length / 2);
+  fly(c, 2, { thr: 1 }); assert.ok(c.stage === 0 && c.v[1] > 10);
+  fly(c, 2); assert.ok(c.stage === 1 && c.running && c.p[1] > 50);
+  fly(c, 3); assert.ok(c.stage === 2 && c.running && c.thrust > 0);
+  fly(c, 3); assert.ok(!c.running && c.thrust === 0 && c.v[1] > 0 && c.battery === 0);
+  c.reset(); assert.ok(c.stage === 0 && c.onGround && c.battery === 1);
+});
+
+test('Carrier has relative wind, a catapult and a finite deck over water', () => {
+  const wind = new Wind(); wind.deckSpeed = SHIP_SPEED;
+  const c = new Craft(modelById('tomcat'), { ground: deckHeight, wind, carrier: true });
+  c.reset(-54, 0, -Math.PI / 2); fly(c, 0.1);
+  assert.ok(c.catapult === 'ready' && Math.abs(c.air - SHIP_SPEED) < 0.1);
+  fly(c, 1, { thr: 1 }); assert.ok(c.catapult === 'pull' && c.v[0] > 12);
+  fly(c, 3, { thr: 1, ele: 0.3 }); assert.ok(!c.crashed && c.height > 3 && !c.catapult);
+  c.reset(70, 0); fly(c, 0.2); assert.ok(c.crashed);
+});
+
+test('Arresting wires catch a returning aircraft inside the landing lane', () => {
+  for (const z of [0, 9]) {
+    const c = new Craft(modelById('tomcat'), { ground: deckHeight, carrier: true });
+    c.reset(-49, z, -Math.PI / 2); c.v[0] = 16; c.approaching = true;
+    fly(c, 2);
+    assert.ok(!c.crashed && (z === 0 ? speed(c) < 0.5 : speed(c) > 8));
+  }
 });

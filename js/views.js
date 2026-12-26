@@ -22,7 +22,7 @@ export function initViews() {
 }
 
 export function placeView(cam, id, pos, quat, dt, n) {
-  const m = mem[n], c = G.craft, spec = G.model, size = c.quad ? 0.62 : c.heli ? spec.rotor.r * 2.27 : Math.min(spec.wing.span, 2.1), h = c.height || 0; if (m.id !== id) { m.id = id; m.snap = true; m.at = null; }
+  const m = mem[n], c = G.craft, spec = G.model, size = c.quad ? 0.62 : c.heli ? spec.rotor.r * 2.27 : spec.length || Math.min(spec.wing.span, 2.1), h = c.height || 0; if (m.id !== id) { m.id = id; m.snap = true; m.at = null; }
   let f = 55; cam.up.set(0, 1, 0);
   const watch = tight => { const d = cam.position.distanceTo(pos); return clamp(2 * Math.atan(size * 4.2 / d) * 57.3, tight, 52); };
   if (id === 'pilot') {
@@ -31,12 +31,15 @@ export function placeView(cam, id, pos, quat, dt, n) {
   } else if (id === 'chase' || id === 'high') {
     const high = id === 'high', fw = tmp.set(...c.forward()); want.set(c.v[0], c.v[1] * 0.6, c.v[2]); const sp = want.length(); fw.y *= 0.5;
     if (c.heli && (c.beginner || !c.quad)) { fw.y = 0; want.copy(fw).normalize(); } else want.lerp(fw, sp > 3 ? 0.35 / (1 + sp) : 1).normalize();
+    if (c.rocket || c.hover) want.copy(fw).setY(0).normalize();
     if (high) { want.y = 0; want.normalize(); }
     if (m.snap || m.dir.lengthSq() < 0.1) m.dir.copy(want); else m.dir.lerp(want, 1 - Math.exp(-dt * (high ? 2 : 3.2))).normalize();
     if (n === 0 && !orbit.held && (orbit.idle += dt) > 2) { const k = Math.exp(-dt * 2); orbit.yaw = Math.atan2(Math.sin(orbit.yaw), Math.cos(orbit.yaw)) * k; orbit.pitch *= k; }
     const yaw = n ? 0 : orbit.yaw, zoom = n ? 1 : orbit.zoom, up = high ? 0.62 : 0.25 + 0.16 * smooth(12, 60, h); // the higher you are, the more it looks down on the ground
     back.copy(m.dir).negate().applyAxisAngle(Y, yaw); side.crossVectors(Y, back).normalize(); back.applyAxisAngle(side, -clamp(up + (n ? 0 : orbit.pitch), -0.6, 1.4));
-    cam.position.copy(pos).addScaledVector(back, size * (high ? 4.2 : 1.85) * zoom); cam.position.y = Math.max(cam.position.y, heightAt(cam.position.x, cam.position.z) + 0.3);
+    // Ease back during the flare so the deployed drag chute stays in view.
+    const extra = spec.orbiter && !high ? 2.4 * (1 - smooth(0, 5, h)) : 0;
+    cam.position.copy(pos).addScaledVector(back, (size * (high ? 4.2 : 1.85) + extra) * zoom); cam.position.y = Math.max(cam.position.y, heightAt(cam.position.x, cam.position.z) + 0.3);
     const ahead = Math.abs(yaw) > 0.05 || (!n && Math.abs(orbit.pitch) > 0.05) ? 0 : high ? 0.6 : 1.2; m.ahead = m.snap ? ahead : lerp(m.ahead ?? ahead, ahead, 1 - Math.exp(-dt * 4)); cam.lookAt(tmp.copy(pos).addScaledVector(m.dir, m.ahead)); f = 60;
   } else if (id === 'onboard') {
     cam.position.set(...spec.eye).applyQuaternion(quat).add(pos); cam.quaternion.copy(quat); cam.rotateX(spec.tilt || -0.09); f = 78;

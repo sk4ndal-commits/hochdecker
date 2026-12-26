@@ -1,6 +1,12 @@
 // The airfield: grass, runway, hills, trees, clubhouse, windsock, sky and sun.
 import { scene, renderer, canvasTex, mulberry32, smooth, clamp, hue } from './core.js';
 
+import { sites } from './locations.js';
+import { SHIP_SPEED } from './deck.js';
+const field = new THREE.Group(), markings = new THREE.Group();
+scene.add(field, markings);
+let current = null;
+export let locationId = 'field';
 export const PILOT = { x: 0, z: 14, eye: 1.7 };
 export const RUNWAY = { half: 60, width: 9 };
 const HAZE = 0xc3d1da, rng = mulberry32(7), rand = (a, b) => a + rng() * (b - a);
@@ -8,15 +14,16 @@ const SUN = new THREE.Vector3(-0.52, 0.62, 0.5).normalize();
 
 // Flat where you fly, rolling hills further out.
 export function heightAt(x, z) {
+  if (current) return current.ground(x, z);
   const d = Math.hypot(x, z), t = smooth(210, 1000, d);
   if (!t) return 0;
   return t * (32 + 25 * Math.sin(x * 0.0051 + 1.3) * Math.cos(z * 0.0046) + 15 * Math.sin(x * 0.0105 - z * 0.009) + 5 * Math.sin(z * 0.021 + x * 0.015));
 }
-export const solids = []; // things to fly into: { x, z, r, h } or boxes { x, z, hx, hz, h }
+export let solids = []; // things to fly into: { x, z, r, h } or boxes { x, z, hx, hz, h }
 export function hitsSolid(p) {
   for (const s of solids) {
     const dx = p[0] - s.x, dz = p[2] - s.z;
-    if (Math.abs(dx) > 9 || Math.abs(dz) > 9) continue;
+    if (Math.abs(dx) > (s.hx || 9) + 0.3 || Math.abs(dz) > (s.hz || 9) + 0.3) continue;
     const y = p[1] - (s.y || 0);
     if (y > s.h) continue;
     if (s.hx ? Math.abs(dx) < s.hx + 0.3 && Math.abs(dz) < s.hz + 0.3 : Math.hypot(dx, dz) < (y < s.h * 0.25 ? 0.6 : s.r * (1.15 - 0.6 * y / s.h) + 0.25)) return true;
@@ -30,7 +37,7 @@ let order = -8;
 const lam = (color, o) => new THREE.MeshLambertMaterial({ color: hue(color), ...o });
 const std = (color, roughness, metalness = 0) => new THREE.MeshStandardMaterial({ color: hue(color), roughness, metalness, envMapIntensity: 0.8 });
 const srgb = t => { t.encoding = THREE.sRGBEncoding; return t; };
-function box(w, h, d, mat, x, y, z, parent = scene) {
+function box(w, h, d, mat, x, y, z, parent = field) {
   const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat); m.position.set(x, y, z); parent.add(m); return m;
 }
 
@@ -91,6 +98,7 @@ export const laneA = x => -112 + 6 * Math.sin(x * 0.012), laneB = z => -27 + 5 *
 const woodAt = (x, z) => clamp(smooth(0.1, 0.5, Math.sin(x * 0.0072 + 2) * Math.sin(z * 0.0063 + x * 0.002)) * smooth(420, 620, Math.hypot(x, z)), 0, 0.92);
 // display colour of the ground for the map, as [r, g, b]
 export function groundColor(x, z) {
+  if (current) return current.color(x, z);
   if (Math.abs(x) < RUNWAY.half && Math.abs(z) < RUNWAY.width / 2) return [150, 172, 98];
   if (Math.abs(z - laneA(x)) < 3 || (z > 38 && Math.abs(x - laneB(z)) < 3)) return [172, 160, 132];
   const c = Math.hypot(x, z) > 180 ? CROPS[cropAt(x, z)] : MEADOW, w = woodAt(x, z), k = 1.12 + (heightAt(x + 6, z) - heightAt(x - 6, z)) * 0.05; // light from the left shows the hills
@@ -142,19 +150,19 @@ export function groundColor(x, z) {
       diffuseColor.rgb = base * mix(det, mix(vec3(1.0), det, 0.55), mown);`)
       .replace('#include <color_fragment>', '');
   };
-  const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; m.renderOrder = -9; scene.add(m);
+  const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; m.renderOrder = -9; field.add(m);
 }
 {
   // painted edge markers and a helicopter spot
   const white = lam(0xdedfd8, { ...FLAT, transparent: true, opacity: 0.82 });
-  const layer = (w, d, x, z) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), white); m.rotation.x = -Math.PI / 2; m.position.set(x, 0.006, z); m.receiveShadow = true; m.renderOrder = order += 0.01; scene.add(m); };
+  const layer = (w, d, x, z) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), white); m.rotation.x = -Math.PI / 2; m.position.set(x, 0.006, z); m.receiveShadow = true; m.renderOrder = order += 0.01; markings.add(m); };
   for (let x = -RUNWAY.half; x <= RUNWAY.half; x += 20) for (const s of [-1, 1]) layer(1, 0.1, x, s * RUNWAY.width / 2);
   for (const s of [-1, 1]) for (let i = -2; i <= 2; i++) layer(2, 0.22, s * (RUNWAY.half - 2), i * 1.4);
-  const ring = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.27, 64), white); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.007; ring.renderOrder = -6; ring.receiveShadow = true; scene.add(ring);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.2, 1.27, 64), white); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.007; ring.renderOrder = -6; ring.receiveShadow = true; markings.add(ring);
 }
 const soft = canvasTex(128, 128, (g, w) => { const r = g.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); r.addColorStop(0, 'rgba(0,0,0,1)'); r.addColorStop(0.55, 'rgba(0,0,0,.75)'); r.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = r; g.fillRect(0, 0, w, w); });
 const shadeMat = new THREE.MeshBasicMaterial({ map: soft, color: 0x0a0d05, transparent: true, opacity: 0.5, ...FLAT });
-const contact = (w, d, x, z) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), shadeMat); m.rotation.x = -Math.PI / 2; m.position.set(x, 0.01, z); m.renderOrder = -5; scene.add(m); };
+const contact = (w, d, x, z) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), shadeMat); m.rotation.x = -Math.PI / 2; m.position.set(x, 0.01, z); m.renderOrder = -5; field.add(m); };
 
 // ---------- things around the field ----------
 const wood = lam(0x6f5a42), dark = std(0x1c1e20, 0.8), alu = std(0xb9bdc0, 0.35, 0.8), glass = std(0x0e1418, 0.08, 0.2);
@@ -162,16 +170,16 @@ const wood = lam(0x6f5a42), dark = std(0x1c1e20, 0.8), alu = std(0xb9bdc0, 0.35,
   // safety fence in front of the pilots, open in the middle: posts with netting
   const net = canvasTex(64, 64, (g, w) => { g.strokeStyle = 'rgba(40,46,40,.9)'; g.lineWidth = 2.5; for (let i = -1; i < 5; i++) { g.beginPath(); g.moveTo(i * 16, 0); g.lineTo(i * 16 + 64, 64); g.moveTo(i * 16 + 64, 0); g.lineTo(i * 16, 64); g.stroke(); } }); net.wrapS = net.wrapT = THREE.RepeatWrapping; net.repeat.set(40, 2.6);
   for (const s of [-1, 1]) {
-    for (let i = 0; i < 6; i++) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.95, 10), wood); p.position.set(s * (3 + i * 2.4), 0.47, PILOT.z - 2.2); scene.add(p); }
-    const n = new THREE.Mesh(new THREE.PlaneGeometry(12, 0.75), new THREE.MeshBasicMaterial({ map: net, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false })); n.position.set(s * 9, 0.48, PILOT.z - 2.2); scene.add(n);
+    for (let i = 0; i < 6; i++) { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.95, 10), wood); p.position.set(s * (3 + i * 2.4), 0.47, PILOT.z - 2.2); field.add(p); }
+    const n = new THREE.Mesh(new THREE.PlaneGeometry(12, 0.75), new THREE.MeshBasicMaterial({ map: net, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false })); n.position.set(s * 9, 0.48, PILOT.z - 2.2); field.add(n);
   }
   // clubhouse: timber boards, tiled roof with an overhang, porch
   const hx = 21, hz = 34;
   const boards = srgb(canvasTex(1024, 256, (g, w, h) => { for (let i = 0; i < 44; i++) { const v = rand(-9, 9); g.fillStyle = `rgb(${112 + v},${92 + v},${70 + v})`; g.fillRect(i * w / 44, 0, w / 44, h); g.fillStyle = 'rgba(20,14,8,.55)'; g.fillRect(i * w / 44, 0, 2, h); } for (let i = 0; i < 1400; i++) { g.globalAlpha = 0.08; g.fillStyle = i % 2 ? '#2a1f14' : '#c9b08c'; g.fillRect(rng() * w, rng() * h, 1.5, rand(20, 90)); } }));
   const tiles = srgb(canvasTex(1024, 256, (g, w, h) => { for (let y = 0; y < 14; y++) for (let x = 0; x < 64; x++) { const v = rand(-10, 10); g.fillStyle = `rgb(${92 + v},${62 + v * 0.7},${52 + v * 0.6})`; g.fillRect(x * 16 + (y % 2) * 8, y * 18.3, 15, 17); } g.globalAlpha = 0.5; g.fillStyle = '#1b120e'; for (let y = 0; y < 14; y++) g.fillRect(0, y * 18.3 + 16, w, 2.5); }));
   box(11, 2.7, 5, new THREE.MeshLambertMaterial({ map: boards }), hx, 1.45, hz); box(11.3, 0.22, 5.3, lam(0x8b8880), hx, 0.1, hz);
-  const gable = new THREE.Shape(); gable.moveTo(-2.5, 0); gable.lineTo(2.5, 0); gable.lineTo(0, 1.35); const ge = new THREE.Mesh(new THREE.ExtrudeGeometry(gable, { depth: 10.9, bevelEnabled: false }), lam(0x6a563f)); ge.rotation.y = Math.PI / 2; ge.position.set(hx - 5.45, 2.8, hz); scene.add(ge);
-  for (const s of [-1, 1]) { const r = box(12, 0.1, 3.35, [lam(0x4b342b), lam(0x4b342b), new THREE.MeshLambertMaterial({ map: tiles }), lam(0x4b342b), lam(0x4b342b), lam(0x4b342b)], hx, 3.46, hz + s * 1.42); r.rotation.x = s * 0.495; const gut = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 12, 8), alu); gut.rotation.z = Math.PI / 2; gut.position.set(hx, 2.66, hz + s * 2.93); scene.add(gut); }
+  const gable = new THREE.Shape(); gable.moveTo(-2.5, 0); gable.lineTo(2.5, 0); gable.lineTo(0, 1.35); const ge = new THREE.Mesh(new THREE.ExtrudeGeometry(gable, { depth: 10.9, bevelEnabled: false }), lam(0x6a563f)); ge.rotation.y = Math.PI / 2; ge.position.set(hx - 5.45, 2.8, hz); field.add(ge);
+  for (const s of [-1, 1]) { const r = box(12, 0.1, 3.35, [lam(0x4b342b), lam(0x4b342b), new THREE.MeshLambertMaterial({ map: tiles }), lam(0x4b342b), lam(0x4b342b), lam(0x4b342b)], hx, 3.46, hz + s * 1.42); r.rotation.x = s * 0.495; const gut = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 12, 8), alu); gut.rotation.z = Math.PI / 2; gut.position.set(hx, 2.66, hz + s * 2.93); field.add(gut); }
   const frame = lam(0xd8d6cd); box(1.06, 2.16, 0.08, frame, hx - 3, 1.28, hz - 2.52); box(0.92, 2.04, 0.1, lam(0x33483b), hx - 3, 1.24, hz - 2.53);
   for (const x of [0.2, 3.2]) { box(1.86, 1.16, 0.08, frame, hx + x, 1.7, hz - 2.52); for (const k of [-0.45, 0.45]) box(0.84, 1, 0.1, glass, hx + x + k, 1.7, hz - 2.53); }
   contact(14, 8.5, hx + 0.8, hz - 0.8); solids.push({ x: hx, z: hz, hx: 5.5, hz: 2.5, h: 4.4 });
@@ -185,7 +193,7 @@ const wood = lam(0x6f5a42), dark = std(0x1c1e20, 0.8), alu = std(0xb9bdc0, 0.35,
     car.add(new THREE.Mesh(slab(van ? [[-0.95, 0.95], [1.95, 0.95], [1.85, 1.62], [-0.2, 1.62]] : [[-0.85, 0.95], [1.75, 0.9], [1.1, 1.38], [-0.05, 1.4]], 1.56, 0.09), glass));
     car.add(new THREE.Mesh(slab(van ? [[-0.12, 1.66], [1.84, 1.66], [1.82, 1.69], [-0.08, 1.69]] : [[0.02, 1.44], [1.08, 1.42], [1.05, 1.45], [0.06, 1.47]], 1.5, 0.05), paint));
     for (const a of [-0.8, 0.8]) for (const b of [-1.28, 1.3]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.22, 24), dark), r = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.235, 16), alu); w.rotation.z = r.rotation.z = Math.PI / 2; w.position.set(a, 0.33, b); r.position.copy(w.position); car.add(w, r); }
-    car.position.set(x, 0, z); scene.add(car); contact(2.9, 5.6, x + 0.2, z - 0.15); solids.push({ x, z, hx: 0.9, hz: 2.1, h: 1.6 });
+    car.position.set(x, 0, z); field.add(car); contact(2.9, 5.6, x + 0.2, z - 0.15); solids.push({ x, z, hx: 0.9, hz: 2.1, h: 1.6 });
   }
 }
 // you, for the chase and onboard views
@@ -200,6 +208,8 @@ export const pilot = new THREE.Group();
 }
 
 // ---------- trees ----------
+const vegetation = { grass };
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
 {
   const spots = [];
   const put = (x, z, s) => { if (Math.abs(z) < 48 && Math.abs(x) < 190) return; if (Math.hypot(x, z - 14) < 55 || Math.abs(z - laneA(x)) < 5 || (z > 38 && Math.abs(x - laneB(z)) < 6)) return; spots.push([x, z, s]); };
@@ -216,7 +226,6 @@ export const pilot = new THREE.Group();
     for (const { c, u, v, n, ao } of list) for (const [a, b] of [[-1, 1], [-1, -1], [1, -1], [-1, 1], [1, -1], [1, 1]]) { pos.push(c.x + u.x * a + v.x * b, c.y + u.y * a + v.y * b, c.z + u.z * a + v.z * b); nor.push(n.x, n.y, n.z); uv.push((a + 1) / 2, (b + 1) / 2); col.push(ao, ao, ao); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); return g;
   };
-  const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const crown = (() => {
     const l = [], lobes = [[0, 4.9, 0, 2.2], [1.5, 3.7, 0.5, 1.5], [-1.4, 3.4, 0.7, 1.5], [0.1, 3.5, -1.5, 1.5], [0.4, 6.4, 0.2, 1.4], [-0.9, 5.5, -0.7, 1.4], [0.2, 2.7, 0.9, 1.2]];
     for (const [x, y, z, r] of lobes) for (let i = 0; i < 15; i++) { const d = V(rand(-1, 1), rand(-0.75, 1), rand(-1, 1)).normalize(), c = V(x, y, z).addScaledVector(d, r * rand(0.6, 0.95)), t = d.clone().add(V(rand(-0.6, 0.6), rand(-0.6, 0.6), rand(-0.6, 0.6))).normalize(), s = rand(0.65, 1), u = V(0, 1, 0).cross(t).normalize().multiplyScalar(s), v = t.clone().cross(u).normalize().multiplyScalar(s), n = c.clone().sub(V(0, 4.3, 0)).normalize().add(V(0, 0.5, 0)).normalize(); l.push({ c, u, v, n, ao: clamp(0.5 + (c.y - 2.5) * 0.09 + c.clone().sub(V(0, 4.6, 0)).length() * 0.1, 0.4, 1.05) }); }
@@ -237,20 +246,25 @@ export const pilot = new THREE.Group();
   const foliage = map => { const m = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: 0.32, side: THREE.DoubleSide }); m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace(/gl_FrontFacing/g, 'true'); }; return m; };
   const kinds = [{ geo: crown, mat: foliage(leaves), h: 7.4, r: 2.6, hue: [0x747d4c, 0x7f8553, 0x667247, 0x8a8a58] }, { geo: spruce, mat: foliage(needles), h: 9.2, r: 1.9, hue: [0x58664f, 0x616d56, 0x4f5d49] }];
   const trunk = new THREE.CylinderGeometry(0.11, 0.24, 4.2, 8); trunk.translate(0, 2.1, 0);
+  vegetation.spruces = (site, spots) => plantTrees(site.root, site.ground, site.solids, spots, [kinds[1]], trunk);
+  plantTrees(field, heightAt, solids, spots, kinds, trunk);
+}
+
+function plantTrees(root, ground, solids, spots, kinds, trunk) {
   const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), up = V(0, 1, 0);
   const trunks = new THREE.InstancedMesh(trunk, lam(0x54463a), spots.length), shade = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), shadeMat, spots.length);
-  const sets = kinds.map((k, n) => spots.filter((_, i) => (Math.floor(i / 5) * 7 % 10 < 6 ? 0 : 1) === n)); let at = 0;
+  const sets = kinds.length === 1 ? [spots] : kinds.map((k, n) => spots.filter((_, i) => (Math.floor(i / 5) * 7 % 10 < 6 ? 0 : 1) === n)); let at = 0;
   kinds.forEach((k, n) => {
     const im = new THREE.InstancedMesh(k.geo, k.mat, sets[n].length);
     sets[n].forEach(([x, z, s], i) => {
-      const y = heightAt(x, z); M.compose(V(x, y - 0.1, z), Q.setFromAxisAngle(up, rng() * 6.28), V(s, s * rand(0.88, 1.18), s));
+      const y = ground(x, z); M.compose(V(x, y - 0.1, z), Q.setFromAxisAngle(up, rng() * 6.28), V(s, s * rand(0.88, 1.18), s));
       im.setMatrixAt(i, M); im.setColorAt(i, hue(k.hue[Math.floor(rng() * k.hue.length)]).multiplyScalar(rand(0.8, 1.15))); trunks.setMatrixAt(at, M);
       M.compose(V(x + 2 * s, y + 0.03, z - 2 * s), Q.setFromAxisAngle(up, 0.78), y > 0.3 ? V(0, 0, 0) : V(3.4 * s, 1, 4.4 * s)); shade.setMatrixAt(at++, M);
       solids.push({ x, z, y, r: k.r * s, h: k.h * s });
     });
-    im.frustumCulled = false; scene.add(im);
+    im.frustumCulled = false; root.add(im);
   });
-  trunks.frustumCulled = shade.frustumCulled = false; shade.renderOrder = -5; scene.add(trunks, shade);
+  trunks.frustumCulled = shade.frustumCulled = false; shade.renderOrder = -5; root.add(trunks, shade);
 }
 // longer grass beside the runway gives a sense of height when landing
 {
@@ -263,25 +277,45 @@ export const pilot = new THREE.Group();
     let x, z; do { x = (rng() + rng() - 1) * 62; z = rand(-22, 24); } while ((Math.abs(z) < RUNWAY.width / 2 + 0.35 && Math.abs(x) < RUNWAY.half + 1) || (Math.abs(x) < 12 && Math.abs(z - 14.6) < 1.6));
     const s = rand(0.6, 1.5); M.compose(new THREE.Vector3(x, 0, z), Q.setFromAxisAngle(up, rng() * 6), new THREE.Vector3(s, s, s)); im.setMatrixAt(i, M); im.setColorAt(i, tint[i % 11 === 0 ? 3 : i % 3]);
   }
-  im.frustumCulled = false; scene.add(im);
+  im.frustumCulled = false; markings.add(im);
 }
 
 // ---------- things of a known size, to judge height by: hay bales, farmhouses, barns ----------
-export const houses = [];
+export let houses = [];
 {
   const straw = lam(0xa58f58), end = lam(0x8a7545), g = new THREE.CylinderGeometry(0.62, 0.62, 1.2, 22);
   for (let i = 0; i < 22; i++) {
-    const x = rand(-150, 150), z = -rand(56, 98), m = new THREE.Mesh(g, [straw, end, end]); m.rotation.set(Math.PI / 2, 0, rand(-0.5, 0.5) + 1.2); m.rotation.order = 'YXZ'; m.position.set(x, 0.62, z); scene.add(m); contact(2.4, 2.2, x + 0.4, z - 0.4); solids.push({ x, z, hx: 0.7, hz: 0.7, h: 1.25 });
+    const x = rand(-150, 150), z = -rand(56, 98), m = new THREE.Mesh(g, [straw, end, end]); m.rotation.set(Math.PI / 2, 0, rand(-0.5, 0.5) + 1.2); m.rotation.order = 'YXZ'; m.position.set(x, 0.62, z); field.add(m); contact(2.4, 2.2, x + 0.4, z - 0.4); solids.push({ x, z, hx: 0.7, hz: 0.7, h: 1.25 });
   }
   const walls = [0xcfc8b8, 0xb9b3a6, 0xd8d2c2, 0x9c7f68].map(c => lam(c)), roofs = [0x7a4436, 0x5e4a42, 0x8a5140].map(c => lam(c)), pane = lam(0x2b3338);
   const house = (x, z, w, d, h, a, barn) => {
     const o = new THREE.Group(), wall = barn ? lam(0x6d5a48) : walls[houses.length % 4], rise = d * 0.36, sh = new THREE.Shape(); box(w, h, d, wall, 0, h / 2, 0, o);
     sh.moveTo(-d / 2 - 0.4, 0); sh.lineTo(d / 2 + 0.4, 0); sh.lineTo(0, rise + 0.3); const rf = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: w + 0.6, bevelEnabled: false }), roofs[houses.length % 3]); rf.rotation.y = Math.PI / 2; rf.position.set(-w / 2 - 0.3, h, 0); o.add(rf);
     if (barn) box(3.2, 3, 0.1, pane, 0, 1.5, d / 2 + 0.03, o); else { for (const s of [-1, 1]) for (let i = 0; i < 3; i++) box(1, 1.2, 0.06, pane, (i - 1) * w * 0.3, h * 0.55, s * (d / 2 + 0.02), o); box(0.6, 1.4, 0.6, roofs[1], w * 0.2, h + rise * 0.8, 0, o); }
-    o.position.set(x, heightAt(x, z) - 0.2, z); o.rotation.y = a; scene.add(o); houses.push([x, z, w, d, a]); solids.push({ x, z, y: heightAt(x, z), hx: (w + d) / 4 + 1, hz: (w + d) / 4 + 1, h: h + rise * 0.7 });
+    o.position.set(x, heightAt(x, z) - 0.2, z); o.rotation.y = a; field.add(o); houses.push([x, z, w, d, a]); solids.push({ x, z, y: heightAt(x, z), hx: (w + d) / 4 + 1, hz: (w + d) / 4 + 1, h: h + rise * 0.7 });
   };
   for (let i = 0; i < 13; i++) { const x = -330 + (i % 5) * 30 + rand(-7, 7), z = -300 + Math.floor(i / 5) * 32 + rand(-6, 6); house(x, z, rand(9, 13), rand(7, 9), rand(3.2, 5.4), rand(-0.3, 0.3) + (i % 2) * 1.57); }
   house(236, -236, 12, 8.5, 4.6, 0.3); house(262, -222, 24, 11, 5, 1.8, true); house(246, -204, 16, 9, 4, 0.3, true); house(-60, 232, 11, 8, 4.4, 0.2); house(-36, 246, 18, 10, 4.5, 1.7, true);
+}
+
+houses.push([21, 34, 11, 5, 0]);
+const original = { solids, houses };
+const loaded = new Map();
+export function setLocation(id, wind) {
+  if (!Object.hasOwn(sites, id)) id = 'field';
+  if (current) current.root.visible = false;
+  locationId = id;
+  field.visible = id === 'field';
+  markings.visible = field.visible || id === 'valley';
+  if (!field.visible && !loaded.has(id)) {
+    const site = sites[id](vegetation);
+    site.solids.push({ x: -13, z: -13, hx: 0.1, hz: 0.1, h: 5.1 });
+    scene.add(site.root); loaded.set(id, site);
+  }
+  current = loaded.get(id);
+  if (current) current.root.visible = true;
+  ({ solids, houses } = current || original);
+  wind.deckSpeed = id === 'carrier' ? SHIP_SPEED : 0;
 }
 
 // ---------- windsock ----------
@@ -298,6 +332,7 @@ const sock = new THREE.Group(), rings = [];
 }
 let sockA = 0, sockT = 0;
 export function updateField(dt, wind) {
+  current?.update?.(dt);
   sockT += dt;
   const w = wind.at(5), v = Math.hypot(w[0], w[2]), a = Math.atan2(w[0], w[2]);
   let d = a - sockA; d = Math.atan2(Math.sin(d), Math.cos(d)); if (v > 0.2) sockA += d * Math.min(1, dt * 2.5);

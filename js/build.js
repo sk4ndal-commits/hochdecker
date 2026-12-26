@@ -1,4 +1,6 @@
 // Builds the aircraft in code: lofted fuselages, wings with real aerofoil sections and moving control surfaces.
+import { SCALE, detailScale, saturn } from './scale.js';
+import { modelById } from './models.js';
 import { hue } from './core.js';
 import { MIL_LOOKS, huey } from './military.js';
 
@@ -125,7 +127,13 @@ function plane(spec, look) {
   const root = new THREE.Group(), parts = {}, w = spec.wing, half = w.span / 2;
   const hull = new THREE.Group(); hull.add(body(look.sections, look.hull, 7, 32, look.detail)); root.add(hull);
   for (const s of [-1, 1]) {
-    halfWing(root, parts, spec, w, look, s, false); if (spec.wing2) halfWing(root, parts, spec, spec.wing2, look, s, true);
+    const wing = halfWing(root, parts, spec, w, look, s, false);
+    if (spec.variableSweep) {
+      const pivot = new THREE.Group(); pivot.position.set(s * 0.15, w.y, 0);
+      wing.position.sub(pivot.position); pivot.add(wing); root.add(pivot);
+      parts[s > 0 ? 'rightWing' : 'leftWing'] = pivot;
+    }
+    if (spec.wing2) halfWing(root, parts, spec, spec.wing2, look, s, true);
     if (look.strut) { const x = s * half * 0.5, y = w.y + Math.sin(w.dihedral * RAD) * half * 0.5; for (const z of look.strut) root.add(rod([s * 0.05, spec.belly + 0.03, -0.02], [x, y, z], 0.006, solid(look.strutColor))); }
     if (spec.wing2) { // struts and rigging between the wings
       const t = spec.wing2, x = s * half * 0.74, y0 = w.y + 0.006 + Math.abs(x) * Math.sin(w.dihedral * RAD), y1 = t.y - 0.002, c = solid(look.strutColor, 0.4);
@@ -138,9 +146,15 @@ function plane(spec, look) {
   const st = { chord: tc * 1.15, tip: tc * 0.85, span: ts, thick: 0.07, hinge: 0.6, color: look.tail, sweep: t.sweep || 0, res: 128 }, stab = new THREE.Group(); stab.position.set(0, t.y, t.z + tc * 0.35 - (t.sweep || 0) * ts * 0.4);
   parts.elev = new THREE.Group(); parts.elevs = [];
   for (const s of [-1, 1]) { stab.add(foil({ ...st, x0: 0, x1: s * ts, a: 0, b: 0.595 })); const e = hinged(t.sweep || 0, s); e.add(foil({ ...st, x0: s * 0.02, x1: s * ts, a: 0.6, b: 1 })); parts.elev.add(e); parts.elevs.push(e); if (s > 0) horn(e, 0.03, 0.03 * (t.sweep || 0)); }
-  stab.add(parts.elev); tail.add(stab);
+  stab.add(parts.elev);
+  if (!spec.orbiter) tail.add(stab); // the shuttle uses elevons
   const fs = f.sweep || 0, fin = new THREE.Group(), fo = { chord: fc * 1.3, tip: fc * 0.75, span: fh, thick: 0.07, hinge: 0.55, color: look.fin, sweep: fs, res: 128 }; fin.position.set(0, base, f.z + fc * 0.35 - fs * fh * 0.4); fin.rotation.z = Math.PI / 2;
   fin.add(foil({ ...fo, x0: 0, x1: fh, a: 0, b: 0.545 })); parts.rud = hinged(fs, 1); parts.rud.add(foil({ ...fo, x0: 0.005, x1: fh, a: 0.55, b: 1 })); horn(parts.rud, 0.03, 0.03 * fs, 1); fin.add(parts.rud); tail.add(fin);
+  if (look.twin) {
+    fin.position.x = look.twin;
+    const left = fin.clone(); left.position.x = -look.twin; tail.add(left); parts.rudL = left.children[1];
+    if (spec.variableSweep) { fin.rotation.z -= 0.16; left.rotation.z += 0.16; }
+  }
   if (f.base === undefined && !look.jet) { const z = t.z + tc * 0.35; tail.add(rod([0.022, t.y - 0.004, z - 0.24], [0.03, t.y - 0.02, z + 0.008], 0.0012, wire), rod([-0.022, t.y + 0.01, z - 0.24], [-0.013, t.y + 0.03, f.z + fc * 0.35 + 0.008], 0.0012, wire)); }
   root.add(tail);
   // undercarriage
@@ -177,7 +191,15 @@ function plane(spec, look) {
   if (look.ventral) for (const s of [-1, 1]) { const g = foil({ x0: 0, x1: 0.075, a: 0, b: 1, chord: 0.12, tip: 0.075, span: 0.075, sweep: 0.3, thick: 0.05, hinge: 0.5, res: 32, color: () => 0x949ca1 }); g.position.set(s * 0.035, -0.045, 0.47); g.rotation.z = s > 0 ? -1.15 : -1.99; root.add(g); }
   if (look.rails) for (const s of [-1, 1]) root.add(rod([s * half, w.y, w.z + 0.19], [s * half, w.y, w.z + 0.4], 0.0055, solid(0x949ca1)));
   if (look.intake) { hull.add(body([[-0.33, 0.044, -0.05, -0.098, 2.8], [-0.2, 0.048, -0.045, -0.104, 2.8], [0.1, 0.05, -0.04, -0.094, 2.6], [0.42, 0.03, -0.035, -0.06, 2.3]], p => p[2] < -0.326 ? 0x07080a : 0x7d868c)); const m = new THREE.Mesh(new THREE.CircleGeometry(1, 28), solid(0x050607, 1)); m.scale.set(0.038, 0.019, 1); m.position.set(0, -0.074, -0.3315); hull.add(m); }
-  if (look.jet) { // air intakes beside the fuselage and the hot nozzle
+  if (SCALE[spec.id]) {
+    detailScale(root, parts, spec, { body, rod, solid, metal, carbon });
+    if (spec.payload) {
+      const shuttle = buildCraft(modelById(spec.payload));
+      shuttle.position.set(0, 0.277, -0.053);
+      for (const leg of shuttle.userData.legs) leg.visible = false;
+      root.add(shuttle); parts.shuttle = shuttle;
+    }
+  } else if (look.jet) { // air intakes beside the fuselage and the hot nozzle
     const [ny, nz, nr] = look.nozzle || [0.012, 0.69, 0.04];
     if (!look.intake) for (const s of [-1, 1]) { const i = body([[-0.2, 0.03, 0.036, -0.04, 3.4], [-0.1, 0.032, 0.038, -0.042, 3.2], [0.12, 0.026, 0.03, -0.036, 2.8], [0.36, 0.006, 0.012, -0.014, 2.4]], p => p[2] < -0.197 ? 0x07080a : look.trunk); i.position.set(s * 0.056, 0, -0.01); i.rotation.y = -s * 0.05; hull.add(i); const m = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.062), solid(0x050607, 1)); m.position.set(s * 0.066, -0.002, -0.2125); hull.add(m); }
     const n = new THREE.Mesh(new THREE.CylinderGeometry(nr, nr * 0.85, 0.07, 28, 1, true), solid(0x4c4743, 0.4, 0.85)); n.rotation.x = -Math.PI / 2; n.position.set(0, ny, nz); hull.add(n);
@@ -251,7 +273,7 @@ Object.assign(LOOKS, {
   },
 });
 
-Object.assign(LOOKS, MIL_LOOKS);
+Object.assign(LOOKS, MIL_LOOKS, SCALE);
 
 const blur = () => new THREE.MeshBasicMaterial({ color: 0x33373a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
 function transport(spec) { // UH-1: wide cabin, doors, thin boom, two broad blades and a stabiliser bar
@@ -295,11 +317,29 @@ function helicopter(spec) {
   root.userData = Object.assign(parts, { head, disc, tr, td }); return cast(root);
 }
 
-export const buildCraft = spec => spec.type === 'quad' ? quadcopter(spec) : spec.id === 'huey' ? transport(spec) : spec.type === 'heli' ? helicopter(spec) : plane(spec, LOOKS[spec.id]);
+export const buildCraft = spec => spec.type === 'rocket' ? cast(saturn(spec, solid)) : spec.type === 'quad' ? quadcopter(spec) : spec.id === 'huey' ? transport(spec) : spec.type === 'heli' ? helicopter(spec) : plane(spec, LOOKS[spec.id]);
 
 // Move the control surfaces, propeller and rotors to match the physics.
 export function animate(root, c, dt) {
   const p = root.userData, t = c.spec.throws;
+  if (c.rocket) {
+    p.fire.visible = c.running;
+    if (c.running) {
+      p.fire.position.y = c.spec.stages[c.stage].base;
+      const r = c.stage === 2 ? 0.4 : 1;
+      p.fire.scale.set(r, r * (0.87 + Math.random() * 0.26), r);
+    }
+    return;
+  }
+  if (p.rightWing) { p.rightWing.rotation.y = -c.sweep * 0.8; p.leftWing.rotation.y = c.sweep * 0.8; }
+  if (p.nozzles) for (const nozzle of p.nozzles) nozzle.rotation.x = c.vector * Math.PI / 2;
+  if (p.chute) {
+    p.chute.visible = c.chute;
+    if (c.chute) {
+      p.open = Math.min(1, (p.open || 0) + dt * 3);
+      p.chute.scale.setScalar(Math.min(p.open, Math.max(0.2, Math.hypot(...c.v) / 5)));
+    }
+  }
   if (c.quad) { const k = c.omega / c.spec.rotor.omega; for (const q of p.props) { q.p.rotation.y += q.s * Math.min(k * 90, 23) * dt; q.d.material.opacity = 0.22 * k; } return; }
   if (c.heli) {
     const k = c.omega / c.spec.rotor.omega, slow = Math.min(c.omega, c.spec.rotor.beat ? 24 : 34); p.head.rotation.y += slow * dt; p.tr.rotation.x += slow * 1.7 * dt;
@@ -314,6 +354,11 @@ export function animate(root, c, dt) {
   const ail = c.ctl.ail * t.ail * RAD * 1.6, fl = c.ctl.flap * t.flap * RAD;
   for (const k of ['', '2']) if (p['ailR' + k]) { turn(p['ailR' + k], -ail); turn(p['ailL' + k], ail); }
   for (const e of p.elevs) turn(e, -c.ctl.ele * t.ele * RAD * 1.6); turn(p.rud, c.ctl.rud * t.rud * RAD);
+  if (p.rudL) p.rudL.quaternion.copy(p.rud.quaternion);
+  if (c.spec.orbiter) {
+    const pitch = -c.ctl.ele * t.ele * RAD;
+    turn(p.ailL, pitch + ail); turn(p.ailR, pitch - ail);
+  }
   if (p.flapL) { turn(p.flapL, fl); turn(p.flapR, fl); }
   if (p.brakeL) p.brakeL.children[0].position.y = p.brakeR.children[0].position.y = -0.02 + c.ctl.flap * 0.032;
   if (p.hot) p.hot.material.color.setRGB(0.05 + c.rpm * 0.55, 0.03 + c.rpm * 0.12, 0.02);
