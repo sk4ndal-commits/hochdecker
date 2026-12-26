@@ -60,17 +60,27 @@ function drawHorizon(c) {
   g.restore(); g.strokeStyle = '#ffb347'; g.lineWidth = 6; g.beginPath(); g.moveTo(62, 130); g.lineTo(108, 130); g.lineTo(116, 142); g.moveTo(198, 130); g.lineTo(152, 130); g.lineTo(144, 142); g.stroke(); g.fillStyle = '#ffb347'; g.fillRect(126, 126, 8, 8);
 }
 // The map is painted once from the same rules as the ground, then moved and zoomed to show you and the model.
-const LAND = 1300, PX = 1040; let land = null, mapped;
-function paintLand() {
-  land = document.createElement('canvas'); land.width = land.height = PX; const g = land.getContext('2d'), im = g.createImageData(PX, PX), s = LAND * 2 / PX;
-  for (let j = 0; j < PX; j++) for (let i = 0; i < PX; i++) { const c = groundColor((i + 0.5) * s - LAND, (j + 0.5) * s - LAND), o = (j * PX + i) * 4; im.data[o] = c[0]; im.data[o + 1] = c[1]; im.data[o + 2] = c[2]; im.data[o + 3] = 255; }
-  g.putImageData(im, 0, 0); const P = v => (v + LAND) / s;
+// It takes a third of a second in total, so every frame paints a few rows until it is done.
+const LAND = 1300, PX = 1040, ROWS = 8; let land = null, mapped, row = 0;
+export function paintMap(ms) {
+  if (mapped !== locationId) {
+    mapped = locationId; row = 0;
+    if (!land) { land = document.createElement('canvas'); land.width = land.height = PX; }
+    const g = land.getContext('2d'); g.fillStyle = '#6b7348'; g.fillRect(0, 0, PX, PX);
+  }
+  for (const until = performance.now() + ms; row < PX && performance.now() < until;) paintRows();
+}
+function paintRows() {
+  const g = land.getContext('2d'), im = g.createImageData(PX, ROWS), s = LAND * 2 / PX;
+  for (let j = 0; j < ROWS; j++) for (let i = 0; i < PX; i++) { const c = groundColor((i + 0.5) * s - LAND, (row + j + 0.5) * s - LAND), o = (j * PX + i) * 4; im.data[o] = c[0]; im.data[o + 1] = c[1]; im.data[o + 2] = c[2]; im.data[o + 3] = 255; }
+  g.putImageData(im, 0, row); if ((row += ROWS) < PX) return;
+  const P = v => (v + LAND) / s;
   g.fillStyle = '#34452b'; for (const t of solids) if (t.r) { g.beginPath(); g.arc(P(t.x), P(t.z), Math.max(1.1, t.r / s * 1.2), 0, 7); g.fill(); }
   g.fillStyle = '#e4ddd0'; for (const [x, z, w, d, a] of houses) { g.save(); g.translate(P(x), P(z)); g.rotate(-a); g.fillRect(-w / s / 2 - 0.5, -d / s / 2 - 0.5, w / s + 1, d / s + 1); g.restore(); }
 }
 let span = 90;
 function drawMap(c) {
-  if (mapped !== locationId) { paintLand(); mapped = locationId; } const g = map, S = 380, dx = c.p[0] - PILOT.x, dz = c.p[2] - PILOT.z, far = Math.hypot(dx, dz); span += (Math.max(85, far * 0.72 + 25) - span) * 0.1;
+  const g = map, S = 380, dx = c.p[0] - PILOT.x, dz = c.p[2] - PILOT.z, far = Math.hypot(dx, dz); span += (Math.max(85, far * 0.72 + 25) - span) * 0.1;
   const cx = PILOT.x + dx / 2, cz = PILOT.z - 6 + dz / 2, k = S / 2 / span, X = x => S / 2 + (x - cx) * k, Z = z => S / 2 + (z - cz) * k;
   g.fillStyle = '#6b7348'; g.fillRect(0, 0, S, S); g.drawImage(land, X(-LAND), Z(-LAND), LAND * 2 * k, LAND * 2 * k);
   const end = approachEnd(c, locationId);

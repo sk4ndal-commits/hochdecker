@@ -7,13 +7,14 @@ import { Craft, STEP } from './physics.js';
 import { buffetLevel, landingReport } from './feedback.js';
 import { clearEffects, touchdown, splash, updateEffects } from './effects.js';
 import { buildCraft, animate } from './build.js';
-import { PILOT, heightAt, hitsSolid, pilot, setLocation, locationId, updateField, aimSun } from './field.js';
+import { PILOT, heightAt, hitsSolid, pilot, tufts, setLocation, locationId, updateField, aimSun } from './field.js';
 import { initViews, placeView, freshView, VIEWS } from './views.js';
 import { updateMarker } from './marker.js';
 import { updateSoaring, resetSoaring } from './soaring.js';
 import { initInput, readInput, resetSticks, centreThrottle, toggleFlap, drawTouch, status, startWizard, stopWizard, clearPad } from './input.js';
 import { initAudio, updateAudio, applyVolume, sfx } from './audio.js';
-import { updateHud, banner, clearBanner, hint, clearTrail } from './hud.js';
+import { AutoScale } from './quality.js';
+import { updateHud, paintMap, banner, clearBanner, hint, clearTrail } from './hud.js';
 
 const V3 = THREE.Vector3, pos = new V3(), quat = new THREE.Quaternion(), prev = { p: [0, 0, 0], q: [0, 0, 0, 1] };
 let mesh = null, debris = [], acc = 0, last = 0, crashT = 0, flown = 0, airborne = false, landing = null, warned = 0, menuA = 0.6, tipT = 0;
@@ -208,13 +209,34 @@ function updateCamera(dt) {
   if (camera.fov !== 32) { camera.fov = 32; camera.updateProjectionMatrix(); } freshView();
 }
 const fromPilot = view => G.state !== 'menu' && view === 'pilot';
-// one frame, plus the optional second camera drawn into its box in the corner
+// The second camera has its own image, refreshed every other frame and copied into its box in the corner.
+const insetImage = new (profile.settings.antialias ? THREE.WebGLMultisampleRenderTarget : THREE.WebGLRenderTarget)(1, 1, { encoding: THREE.sRGBEncoding });
+const insetScene = new THREE.Scene(), insetQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  uniforms: { map: { value: insetImage.texture } }, depthTest: false, depthWrite: false,
+  vertexShader: 'varying vec2 at; void main(){ at = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader: 'varying vec2 at; uniform sampler2D map; void main(){ gl_FragColor = vec4(texture2D(map, at).rgb, 1.0); }',
+}));
+insetQuad.frustumCulled = false; insetScene.add(insetQuad);
+let insetView = '', insetDt = 0, insetSkip = false;
+// true when it rendered, which also brings the shadow up to date
+function refreshInset(dt, b) {
+  const view = profile.view === 'pilot' ? 'chase' : 'pilot', k = renderer.getPixelRatio(), w = Math.round(b.width * k), h = Math.round(b.height * k);
+  insetDt += dt; insetSkip = !insetSkip;
+  if (insetSkip && view === insetView && w === insetImage.width && h === insetImage.height) return false;
+  insetImage.setSize(w, h); insetView = view; second.aspect = b.width / b.height;
+  placeView(second, view, pos, quat, insetDt, 1); insetDt = 0;
+  pilot.visible = !fromPilot(view); updateMarker(G.craft, pos, second, profile.settings.line && !G.craft.crashed);
+  tufts.visible = false; renderer.setRenderTarget(insetImage); renderer.render(scene, second); renderer.setRenderTarget(null); tufts.visible = true;
+  return true;
+}
 function draw(dt) {
+  const box = G.state === 'fly' && profile.settings.inset ? $('inset').getBoundingClientRect() : null, inset = box?.width > 0;
+  renderer.shadowMap.autoUpdate = !(inset && refreshInset(dt, box));
   pilot.visible = !fromPilot(profile.view); updateMarker(G.craft, pos, camera, G.state === 'fly' && profile.settings.line && !G.craft.crashed && !['onboard', 'wing'].includes(profile.view));
-  renderer.render(scene, camera); if (G.state !== 'fly' || !profile.settings.inset) return;
-  const view = profile.view === 'pilot' ? 'chase' : 'pilot', b = $('inset').getBoundingClientRect(); second.aspect = b.width / b.height; placeView(second, view, pos, quat, dt, 1); pilot.visible = !fromPilot(view); updateMarker(G.craft, pos, second, profile.settings.line && !G.craft.crashed);
-  const y = innerHeight - b.bottom; renderer.shadowMap.autoUpdate = false; renderer.setScissorTest(true); renderer.setScissor(b.left, y, b.width, b.height); renderer.setViewport(b.left, y, b.width, b.height); renderer.render(scene, second);
-  renderer.setScissorTest(false); renderer.setViewport(0, 0, innerWidth, innerHeight); renderer.shadowMap.autoUpdate = true;
+  renderer.render(scene, camera); renderer.shadowMap.autoUpdate = true;
+  if (!inset) return;
+  renderer.autoClear = false; renderer.setViewport(box.left, innerHeight - box.bottom, box.width, box.height); renderer.render(insetScene, second);
+  renderer.autoClear = true; renderer.setViewport(0, 0, innerWidth, innerHeight);
 }
 function setView(id) { profile.view = id; freshView(); save(); banner(VIEWS.find(v => v.id === id).name, '', 1); refresh(); }
 
@@ -222,13 +244,14 @@ function setView(id) { profile.view = id; freshView(); save(); banner(VIEWS.find
 const FROM = ['ahead', 'ahead right', 'the right', 'behind right', 'behind', 'behind left', 'the left', 'ahead left'];
 function setWind() { const w = profile.wind; G.wind.set(w.speed, w.from, w.gust); G.wind.setThermals(w.lift, heightAt); save(); refresh(); }
 function refresh() {
+  stale = true;
   const w = profile.wind, s = profile.settings, m = G.model;
   $('location').value = locationId;
   for (const b of document.querySelectorAll('#models button')) { b.classList.toggle('on', b.dataset.id === m.id); b.setAttribute('aria-pressed', b.dataset.id === m.id); } $('mdesc').textContent = m.desc;
   for (const b of $('winds').children) { const p = WINDS.find(x => x.id === b.dataset.id); b.classList.toggle('on', p.speed === w.speed && (p.gust === w.gust || !p.speed)); }
   $('w-speed').value = w.speed; $('w-gust').value = w.gust; $('w-from').value = w.from; $('w-lift').value = w.lift; $('o-lift').textContent = `${Math.round(w.lift * 100)}%`; for (const [id, on] of [['c-time', m.winch || m.orbiter], ['c-thr', !m.winch && !m.orbiter], ['c-bat', !m.winch && !m.orbiter]]) $(id).hidden = !on;
   $('o-speed').textContent = `${w.speed} m/s`; $('o-gust').textContent = `${Math.round(w.gust * 100)}%`; $('o-from').textContent = `${FROM[Math.round(w.from / 45) % 8]}`;
-  $('s-beginner').checked = s.beginner; $('s-zoom').checked = s.zoom; $('s-line').checked = s.line; $('s-inset').checked = s.inset; $('inset').classList.toggle('on', s.inset); $('insetname').textContent = profile.view === 'pilot' ? 'Chase' : 'From the ground'; $('s-up').checked = s.upIsUp; $('k-up').textContent = s.upIsUp ? '↑' : '↓'; $('k-down').textContent = s.upIsUp ? '↓' : '↑'; $('s-expo').value = s.expo; $('s-vol').value = s.vol; $('o-expo').textContent = `${Math.round(s.expo * 100)}%`; $('o-vol').textContent = `${s.vol}%`;
+  $('s-beginner').checked = s.beginner; $('s-zoom').checked = s.zoom; $('s-line').checked = s.line; $('s-inset').checked = s.inset; $('s-smooth').checked = s.antialias; $('inset').classList.toggle('on', s.inset); $('insetname').textContent = profile.view === 'pilot' ? 'Chase' : 'From the ground'; $('s-up').checked = s.upIsUp; $('k-up').textContent = s.upIsUp ? '↑' : '↓'; $('k-down').textContent = s.upIsUp ? '↓' : '↑'; $('s-expo').value = s.expo; $('s-vol').value = s.vol; $('o-expo').textContent = `${Math.round(s.expo * 100)}%`; $('o-vol').textContent = `${s.vol}%`;
   for (const b of $('modes').children) b.classList.toggle('on', +b.dataset.mode === s.mode);
   drawDial(); $('go').textContent = G.paused ? 'Keep flying' : 'Fly'; $('restart').hidden = !G.paused; $('title').textContent = G.paused ? 'Paused' : 'Hochdecker'; $('l-bat').textContent = m.motor?.jet || G.craft.rocket ? 'Fuel' : 'Battery'; $('t-flaps').hidden = !(m.payload || m.vectoring || m.throws?.flap || m.throws?.brake); $('t-flaps').textContent = m.payload ? 'Release' : m.vectoring ? (G.craft.hover ? 'Forward' : 'Hover') : m.throws?.brake ? 'Brakes' : 'Flaps';
 }
@@ -244,7 +267,7 @@ function drawDial() {
 function showGroup(g) { for (const b of $('groups').children) { b.classList.toggle('on', b.dataset.group === g); b.setAttribute('aria-pressed', b.dataset.group === g); } for (const b of $('models').children) b.hidden = b.dataset.group !== g; }
 function showTab(t) { for (const b of $('tabs').children) b.classList.toggle('on', b.dataset.tab === t); for (const x of ['fly', 'opts', 'keys']) $('tab-' + x).hidden = x !== t; }
 function start(fresh) {
-  initAudio(); if (fresh) toRunway(); stopWizard(); $('padsay').textContent = ''; G.state = 'fly'; G.paused = false; document.activeElement?.blur();
+  initAudio(); scaler.settle(); if (fresh) toRunway(); stopWizard(); $('padsay').textContent = ''; G.state = 'fly'; G.paused = false; document.activeElement?.blur();
   $('menu').classList.remove('on'); $('hud').classList.add('on'); $('touch').classList.add('on');
 }
 function pause() {
@@ -255,6 +278,7 @@ function setBeginner(on) { profile.settings.beginner = on; G.craft.beginner = on
 function initMenu() {
   $('location').onchange = e => {
     G.state = 'menu'; G.paused = false;
+    scaler.reset(); renderer.setPixelRatio(scaler.ratio);
     setLocation(e.target.value, G.wind); profile.location = locationId;
     toRunway(); save(); refresh();
   };
@@ -269,7 +293,7 @@ function initMenu() {
   $('dial').onpointerdown = e => { $('dial').setPointerCapture(e.pointerId); turnDial(e); }; $('dial').onpointermove = e => { if (e.buttons) turnDial(e); };
   $('dial').onpointerup = () => { if (G.state === 'menu') toRunway(); };
   $('w-from').onchange = () => { if (G.state === 'menu') toRunway(); };
-  $('s-beginner').onchange = e => setBeginner(e.target.checked); $('s-up').onchange = e => { profile.settings.upIsUp = e.target.checked; save(); refresh(); }; for (const k of ['line', 'inset']) $('s-' + k).onchange = e => { profile.settings[k] = e.target.checked; save(); refresh(); }; $('s-zoom').onchange = e => { profile.settings.zoom = e.target.checked; save(); };
+  $('s-beginner').onchange = e => setBeginner(e.target.checked); $('s-up').onchange = e => { profile.settings.upIsUp = e.target.checked; save(); refresh(); }; for (const k of ['line', 'inset']) $('s-' + k).onchange = e => { profile.settings[k] = e.target.checked; save(); refresh(); }; $('s-smooth').onchange = e => { profile.settings.antialias = e.target.checked; save(); window.location.reload(); }; $('s-zoom').onchange = e => { profile.settings.zoom = e.target.checked; save(); };
   $('s-expo').oninput = e => { profile.settings.expo = +e.target.value; save(); refresh(); }; $('s-vol').oninput = e => { profile.settings.vol = +e.target.value; applyVolume(); save(); refresh(); };
   for (const b of $('modes').children) b.onclick = () => { profile.settings.mode = +b.dataset.mode; save(); refresh(); };
   for (const b of $('tabs').children) b.onclick = () => showTab(b.dataset.tab);
@@ -299,11 +323,15 @@ initInput({
 document.addEventListener('visibilitychange', () => { if (document.hidden && G.state === 'fly') pause(); });
 
 // ---------- frame loop ----------
-function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+const scaler = new AutoScale(renderer.getPixelRatio());
+let stale = true; // while paused the picture stays, unless something changes it
+function resize() { stale = true; renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize);
 const shake = new THREE.Euler(), qa = new THREE.Quaternion(), dir = new V3();
 function frame(now) {
   requestAnimationFrame(frame);
+  if (G.state === 'fly' && scaler.frame((now - last) / 1000)) renderer.setPixelRatio(scaler.ratio);
+  paintMap(3);
   const dt = Math.min((now - last) / 1000 || 0, 0.1); last = now; const c = G.craft;
   if (G.state === 'fly') fly(dt); else { readInput(dt); if (G.state === 'menu') for (let t = 0; t < dt; t += 0.02) G.wind.step(0.02); }
   const k = G.state === 'menu' ? 1 : clamp(acc / STEP, 0, 1), cc = G.craft;
@@ -331,7 +359,8 @@ function frame(now) {
   } else if (!$('tab-opts').hidden) { const n = status.pad ? `Connected: ${status.pad.replace(/\s*\(.*$/, '')}` : 'Nothing connected yet. Plug it in and move a stick.'; if ($('padname').textContent !== n) $('padname').textContent = n; $('padclear').hidden = !status.custom; }
   const d = camera.position.distanceTo(pos), away = tmp.copy(pos).sub(camera.position).normalize().dot(dir.set(...cc.v));
   updateAudio(dt, cc, d, ['pilot', 'flyby'].includes(profile.view) ? away : 0, G.state === 'fly' && !cc.crashed, locationId, buffet);
-  draw(dt);
+  if (G.state !== 'pause' || stale) draw(dt);
+  stale = G.state !== 'pause';
 }
 await document.fonts.load('600 20px Barlow').catch(() => {}); // the wing lettering uses it
 if (!VIEWS.some(v => v.id === profile.view)) profile.view = 'pilot';

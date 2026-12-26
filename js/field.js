@@ -56,7 +56,7 @@ export function aimSun(p, h) {
 }
 const skyMat = new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false, uniforms: { sun: { value: SUN }, low: { value: new THREE.Color(HAZE) }, env: { value: 0 } },
-  vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  vertexShader: 'varying vec3 d; void main(){ d = normalize(position); gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).xyww; }',
   fragmentShader: `varying vec3 d; uniform vec3 sun; uniform vec3 low; uniform float env;
     float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
@@ -72,7 +72,7 @@ const skyMat = new THREE.ShaderMaterial({
       if (env > 0.5) { c = pow(c, vec3(2.2)) * 1.15 + vec3(6.0, 5.2, 4.0) * smoothstep(0.995, 0.999, s); if (v.y < 0.0) c = mix(c, vec3(0.075, 0.095, 0.035), smoothstep(0.0, -0.06, v.y)); }
       gl_FragColor = vec4(c, 1.0); }`,
 });
-const sky = new THREE.Mesh(new THREE.SphereGeometry(3400, 48, 32), skyMat); sky.renderOrder = -10; scene.add(sky);
+const sky = new THREE.Mesh(new THREE.SphereGeometry(3400, 48, 32), skyMat); sky.renderOrder = 50; scene.add(sky); // behind everything and drawn last, so hidden clouds cost nothing
 { // the same sky, reflected in paint, glass and metal
   const s = new THREE.Scene(), mat = skyMat.clone(); mat.uniforms.env.value = 1;
   mat.fragmentShader = mat.fragmentShader.replace('gl_FragColor = vec4(c, 1.0); }', 'gl_FragColor = vec4(c, 1.0);\n#include <encodings_fragment>\n}'); // the reflection map has its own encoding
@@ -117,16 +117,23 @@ export function groundColor(x, z) {
   const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; m.renderOrder = -9; field.add(m);
 }
 
+// Random values for the ground shader. Reading them is much cheaper than calculating them for every pixel.
+const noise = (() => {
+  const n = 256, data = new Uint8Array(n * n * 4), r = mulberry32(91);
+  for (let i = 0; i < data.length; i++) data[i] = r() * 256;
+  const t = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+})();
 // All grass sites use the same near and distant texture scales, with local
 // vegetation, exposed rock, snow and runway wear layered over them.
 function terrainMaterial(kind) {
   const vec = c => `vec3(${hue(c).toArray().map(v => v.toFixed(4))})`, mat = new THREE.MeshLambertMaterial({ map: grass, vertexColors: true });
   mat.defines = { [kind.toUpperCase()]: 1 };
   mat.onBeforeCompile = s => {
+    s.uniforms.noise = { value: noise };
     s.vertexShader = s.vertexShader.replace('void main() {', 'varying vec3 vW;\nvoid main() { vW = position;');
-    s.fragmentShader = s.fragmentShader.replace('void main() {', `varying vec3 vW;
-      float h2(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float n2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
+    s.fragmentShader = s.fragmentShader.replace('void main() {', `varying vec3 vW; uniform sampler2D noise;
+      float n2(vec2 p){ vec2 i = floor(p), f = p - i; return texture2D(noise, (i + f * f * (3.0 - 2.0 * f) + 0.5) / 256.0).r; }
       void main() {`).replace('#include <map_fragment>', `
       vec2 w = vW.xz; float dist = length(vW - cameraPosition), far = smoothstep(12.0, 70.0, dist);
       vec3 near3 = texture2D(map, w * 0.52).rgb, mid3 = texture2D(map, w.yx * 0.093 + 0.3).rgb, big3 = texture2D(map, w * 0.017).rgb;
@@ -298,17 +305,24 @@ function plantTrees(root, ground, solids, spots, kinds, trunk) {
   trunks.frustumCulled = shade.frustumCulled = false; shade.renderOrder = -5; root.add(trunks, shade);
 }
 // longer grass beside the runway gives a sense of height when landing
+export const tufts = new THREE.Group();
 {
   const g = new THREE.BufferGeometry(), v = [], c = [];
   for (let i = 0; i < 8; i++) { const a = i * 0.8 + 0.3, r = 0.06 * (0.4 + (i * 0.37) % 1), x = Math.cos(a) * r, z = Math.sin(a) * r, h = 0.05 + ((i * 0.61) % 1) * 0.06, p = [-Math.sin(a) * 0.0045, Math.cos(a) * 0.0045]; v.push(x - p[0], 0, z - p[1], x + p[0], 0, z + p[1], x * 1.8, h, z * 1.8); c.push(0.55, 0.55, 0.5, 0.55, 0.55, 0.5, 1.25, 1.2, 1.05); }
   g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(v.map((_, i) => i % 3 === 1 ? 1 : 0), 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
   const mat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, vertexColors: true }); mat.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace(/gl_FrontFacing/g, 'true'); };
-  const n = 30000, im = new THREE.InstancedMesh(g, mat, n), M = new THREE.Matrix4(), Q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = [MEADOW, 0x5f693d, 0x4d5933, 0x77764a].map(hue);
+  const n = 30000, M = new THREE.Matrix4(), Q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = [MEADOW, 0x5f693d, 0x4d5933, 0x77764a].map(hue);
+  const patches = Array.from({ length: 24 }, () => []); // 8 by 3, each skipped while out of view
   for (let i = 0; i < n; i++) {
     let x, z; do { x = (rng() + rng() - 1) * 62; z = rand(-22, 24); } while ((Math.abs(z) < RUNWAY.width / 2 + 0.35 && Math.abs(x) < RUNWAY.half + 1) || (Math.abs(x) < 12 && Math.abs(z - 14.6) < 1.6));
-    const s = rand(0.6, 1.5); M.compose(new THREE.Vector3(x, 0, z), Q.setFromAxisAngle(up, rng() * 6), new THREE.Vector3(s, s, s)); im.setMatrixAt(i, M); im.setColorAt(i, tint[i % 11 === 0 ? 3 : i % 3]);
+    const s = rand(0.6, 1.5); M.compose(new THREE.Vector3(x, 0, z), Q.setFromAxisAngle(up, rng() * 6), new THREE.Vector3(s, s, s)); patches[Math.floor((x + 62) / 15.5) + 8 * Math.floor((z + 22) / 15.4)].push([M.clone(), tint[i % 11 === 0 ? 3 : i % 3]]);
   }
-  im.frustumCulled = false; markings.add(im);
+  patches.forEach((list, k) => {
+    const geo = new THREE.BufferGeometry(); for (const name in g.attributes) geo.setAttribute(name, g.attributes[name]);
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(-62 + 15.5 * (k % 8 + 0.5), 0, -22 + 15.4 * (Math.floor(k / 8) + 0.5)), 11.3);
+    const im = new THREE.InstancedMesh(geo, mat, list.length); list.forEach(([m, c], i) => { im.setMatrixAt(i, m); im.setColorAt(i, c); }); tufts.add(im);
+  });
+  markings.add(tufts);
 }
 
 // ---------- things of a known size, to judge height by: hay bales, farmhouses, barns ----------

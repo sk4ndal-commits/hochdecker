@@ -1,5 +1,6 @@
 // Alternate flying sites. Each owns its scenery, obstacles and map data.
 import { hue, canvasTex, mulberry32, smooth } from './core.js';
+import { gridIndex } from './quality.js';
 import { WIRES, SHIP_SPEED, deckHeight, onDeck } from './deck.js';
 
 const grey = 0x7d878e, light = 0xd5d9d9, blue = 0x233d52, red = 0xb94a29;
@@ -390,6 +391,8 @@ function valley({ terrainMaterial, spruces, shadeMat }) {
     colors.push(...c.toArray());
   }
   grid.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3)); grid.computeVertexNormals();
+  // The model flies within 1000 m of the pilot, so larger triangles further out never disagree with collisions.
+  grid.setIndex(gridIndex(n, n / 2 - 106, n / 2 + 106));
   function surface(x, z) {
     const u = x / step + n / 2, v = z / step + n / 2, a = Math.floor(u), b = Math.floor(v);
     if (a < 0 || a >= n || b < 0 || b >= n) return 0;

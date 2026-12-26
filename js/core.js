@@ -1,4 +1,5 @@
 // Shared renderer, scene, camera, game state and small helpers.
+import { profile } from './save.js';
 export const $ = id => document.getElementById(id);
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
@@ -15,7 +16,7 @@ export function mulberry32(a) {
 }
 
 export const canvas = $('c');
-export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+export const renderer = new THREE.WebGLRenderer({ canvas, antialias: profile.settings.antialias, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 // Light is calculated in linear space and tone mapped like a photo; hex colours go through hue() to match.
 renderer.outputEncoding = THREE.sRGBEncoding;
