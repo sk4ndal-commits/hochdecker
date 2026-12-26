@@ -1,5 +1,6 @@
 // Builds the aircraft in code: lofted fuselages, wings with real aerofoil sections and moving control surfaces.
 import { fluted, glass, glaze, shade, skin } from './finish.js';
+import { rot } from './physics.js';
 import { SCALE, detailScale, saturn } from './scale.js';
 import { modelById } from './models.js';
 import { hue, canvasTex } from './core.js';
@@ -134,9 +135,35 @@ function wheel(parts, x, y, z, r, w, braked = false) {
   // Off-centre hub bolt makes rotation visible from either side.
   const bolt = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.095, r * 0.095, w * 0.82, 8), carbon);
   bolt.rotation.z = Math.PI / 2; bolt.position.y = r * 0.31; g.add(bolt);
-  parts.wheels.push({ hub: g, radius: r, rate: 0 });
+  parts.wheels.push({ hub: g, radius: r, rate: 0, rest: y + r });
   t.rotation.y = Math.PI / 2; h.rotation.z = Math.PI / 2; g.add(t, h); g.position.set(x, y + r, z); return g;
 }
+// The hub and axle move together. Shorten only the supporting rod, keeping
+// its upper end fixed even on slanted legs and folding undercarriages.
+function linkStrut(parts, rod, axle, top) {
+  parts.wheels.at(-1).link = { rod, axle: V(...axle), top: V(...top), length: rod.geometry.parameters.height };
+}
+const legAxis = V(0, 1, 0), legVector = V(0, 0, 0);
+function suspension(wheel, c, point) {
+  if (!c.onGround && wheel.hub.position.y === wheel.rest) return;
+  let travel = 0;
+  if (c.onGround) {
+    // The contact solver already lets the spring sink into the terrain.
+    // Move the wheel back up by that depth, leaving a little tyre squash.
+    const r = rot(c.q, point), ground = c.ground(c.p[0] + r[0], c.p[2] + r[2]);
+    travel = Math.max(0, Math.min(0.032, ground - c.p[1] - r[1] - 0.0015));
+  }
+  const link = wheel.link;
+  if (link) {
+    travel = Math.min(travel, Math.abs(link.top.y - link.axle.y) * 0.9);
+    legVector.subVectors(link.top, link.axle); legVector.y -= travel;
+    link.rod.position.copy(link.top).addScaledVector(legVector, -0.5);
+    link.rod.scale.y = legVector.length() / link.length;
+    link.rod.quaternion.setFromUnitVectors(legAxis, legVector.normalize());
+  }
+  wheel.hub.position.y = wheel.rest + travel;
+}
+
 function propeller(z, d, spinner, { blades = 2, blade = [0x1a1b1d, 0xe9eaea], cone } = {}) {
   const g = new THREE.Group(), spin = new THREE.Group(); g.position.z = z;
   for (let i = 0; i < blades; i++) { const s = i / blades * 2 * Math.PI, b = foil({ x0: 0.012, x1: d / 2, a: 0, b: 1, chord: 0.034, tip: 0.014, span: d / 2, thick: 0.13, hinge: 0.4, res: 32, steps: 6, color: u => u > 0.93 ? blade[1] : blade[0] }); b.rotation.x = -1.1; const a = new THREE.Group(); a.rotation.z = s; a.add(b); spin.add(a); }
@@ -234,15 +261,21 @@ function plane(spec, look) {
       const r = steer ? r2 : r1, top = steer ? spec.belly + 0.045 : look.retract === 'in' ? w.y : Math.max(w.y, -0.02) - 0.02, leg = new THREE.Group(); leg.position.set(x, top, z);
       const axle = [steer ? 0 : -Math.sign(x) * rw * 0.75, y - top + r, 0];
       const sleeve = axle.map(a => a * 0.65);
-      leg.add(wheel(parts, 0, y - top, 0, r, rw, !steer),
-        rod(axle, sleeve, 0.005, metal), rod(sleeve, [0, 0, 0], 0.009, strut),
-        rod([-rw * 0.8, axle[1], 0], [rw * 0.8, axle[1], 0], 0.004, metal));
+      const hub = wheel(parts, 0, y - top, 0, r, rw, !steer);
+      hub.add(rod([-rw * 0.8, 0, 0], [rw * 0.8, 0, 0], 0.004, metal));
+      const piston = rod(axle, sleeve, 0.005, metal);
+      leg.add(hub, piston, rod(sleeve, [0, 0, 0], 0.009, strut));
+      linkStrut(parts, piston, axle, sleeve);
       leg.userData = { axis: steer || look.retract === 'back' ? 'x' : 'z', to: steer || look.retract === 'back' ? -1.62 : -Math.sign(x) * 1.55, hide: look.retract === 'back' || !!steer, z, aft: !steer && !look.jet ? 0.1 : 0 }; parts.legs.push(leg); gear.add(leg); return;
     }
     if (look.sunk) { gear.add(steer ? rod([0, y + 0.012, z - 0.05], [0, y + 0.004, z + 0.02], 0.004, carbon) : wheel(parts, x, y, z, r1, rw)); return; }
-    const small = steer !== 0, q = small ? r2 : r1; gear.add(wheel(parts, x, y, z, q, rw * (small ? 0.6 : 1)));
-    gear.add(rod([x * 0.9, y + q, z], [x * (look.jet ? 0.85 : 0.25), small && z > 0 ? t.y : look.jet && !small ? w.y : spec.belly + 0.02, z + (small && z > 0 ? -0.05 : 0)], look.jet || look.longLegs ? 0.007 : 0.005, look.jet ? metal : undefined));
-    if (!small) gear.add(rod([x, y + q, z], [x * 0.88, y + q, z], 0.005)); else if (z < 0) gear.add(rod([0.018, y + q, z], [-0.018, y + q, z], 0.004));
+    const small = steer !== 0, q = small ? r2 : r1;
+    const hub = wheel(parts, x, y, z, q, rw * (small ? 0.6 : 1));
+    const axle = [x * 0.9, y + q, z], top = [x * 0.25, small && z > 0 ? t.y : spec.belly + 0.02, z + (small && z > 0 ? -0.05 : 0)];
+    const support = rod(axle, top, look.longLegs ? 0.007 : 0.005);
+    gear.add(hub, support); linkStrut(parts, support, axle, top);
+    if (!small) hub.add(rod([0, 0, 0], [-x * 0.12, 0, 0], 0.005));
+    else if (z < 0) hub.add(rod([0.018, 0, 0], [-0.018, 0, 0], 0.004));
   });
   root.add(gear);
   if (spec.motor && !look.jet) {
@@ -445,7 +478,8 @@ export function animate(root, c, dt) {
     p.disc.rotation.set(-Math.PI / 2 + c.ctl.ele * 0.06, -c.ctl.ail * 0.06, 0); return;
   }
   const forward = c.forward(), speed = c.v[0] * forward[0] + c.v[2] * forward[2];
-  for (const wheel of p.wheels) {
+  for (const [i, wheel] of p.wheels.entries()) {
+    suspension(wheel, c, c.spec.wheels[i]);
     wheel.rate = c.onGround ? -speed / wheel.radius : wheel.rate * Math.exp(-dt * 2.5);
     wheel.hub.rotation.x = (wheel.hub.rotation.x + wheel.rate * dt) % (2 * Math.PI);
   }

@@ -1,5 +1,7 @@
 // Synthesised sound: motor or rotor, air over the airframe, wind and birds. Pitch shifts as the model flies past.
+import { surfaceAt } from './feedback.js';
 import { profile } from './save.js';
+let rumble, rumbleF, rumbleG;
 let ac = null, master, noiseBuf, motor, buzz, motorF, motorG, air, airF, airG, breeze, breezeG, chop, chopG, chopLfo, birdT = 3, varioT = 0;
 
 export function initAudio() {
@@ -14,6 +16,7 @@ export function initAudio() {
     motor = ac.createOscillator(); motor.type = 'sawtooth'; buzz = ac.createOscillator(); buzz.type = 'triangle';
     const bg = ac.createGain(); bg.gain.value = 0.5; motor.connect(motorF); buzz.connect(bg); bg.connect(motorF); motor.start(); buzz.start();
     [air, airF, airG] = loop('bandpass', 700); [breeze, , breezeG] = loop('lowpass', 380);
+    [rumble, rumbleF, rumbleG] = loop('lowpass', 180);
     let cf; [chop, cf, chopG] = loop('lowpass', 520);
     // the rotor's beat: noise gated once per blade
     const am = ac.createGain(); am.gain.value = 0.5; cf.disconnect(); cf.connect(am); am.connect(chopG);
@@ -49,7 +52,7 @@ export const sfx = {
 };
 const set = (p, v, t = 0.05) => p.setTargetAtTime(v, ac.currentTime, t);
 // c: the craft, dist: metres from the camera, away: how fast it moves away, wind: m/s
-export function updateAudio(dt, c, dist, away, wind, on) {
+export function updateAudio(dt, c, dist, away, wind, on, site, buffet) {
   if (!ac) return;
   const near = on ? 1 / (1 + dist / 14) : 0, dop = 343 / (343 + Math.max(-150, Math.min(150, away)));
   const r = c.heli ? c.omega / c.spec.rotor.omega : c.rpm, load = Math.min(1, Math.abs(c.thrust) / (c.spec.mass * 10)), jet = c.motor.jet, chopper = c.heli && !c.quad;
@@ -60,8 +63,33 @@ export function updateAudio(dt, c, dist, away, wind, on) {
   if (c.tow && !c.onGround && on && (varioT -= dt) < 0) { // vario: rising beeps while climbing, a low tone when sinking fast
     const v = c.climb || 0; if (v > 0.15) { const p = 520 + Math.min(v, 4) * 190; tone(p, p * 1.02, 'sine', 0.09, 0.07); varioT = 0.55 - Math.min(v, 4) * 0.1; } else if (v < -1.6) { tone(230, 215, 'sine', 0.3, 0.04); varioT = 0.6; } else varioT = 0.1;
   }
+  updateRumble(c, site, near, buffet);
   set(airG.gain, near * Math.min(0.35, c.air * c.air * 0.0007)); set(airF.frequency, (400 + c.air * 45) * dop); set(air.playbackRate, dop);
   set(chopG.gain, chopper ? near * r * r * (0.5 + 0.5 * load) : jet ? near * (0.25 + 1.1 * r * r) : 0); set(chopLfo.frequency, jet ? 0.01 : c.spec.rotor?.beat ? 2 + c.spec.rotor.beat * r * dop : 6 + 26 * r * dop);
   set(breezeG.gain, on ? Math.min(0.14, 0.012 + wind * 0.012) : 0.012, 0.3); set(breeze.playbackRate, 0.7 + wind * 0.05, 0.5);
   if ((birdT -= dt) < 0) { birdT = 3 + Math.random() * 9; const b = 2600 + Math.random() * 1500, n = 2 + Math.floor(Math.random() * 4); for (let i = 0; i < n; i++) tone(b * (1 + Math.random() * 0.2), b * (0.8 + Math.random() * 0.4), 'sine', 0.09, 0.018, i * 0.13); }
+}
+
+// Wheel noise and aerodynamic buffet never overlap, so they share a noise loop.
+const rolling = {
+  grass:    { hz: 490, gain: 0.21, resonance: 0.4 },
+  concrete: { hz: 230, gain: 0.18, resonance: 1.5 },
+  deck:     { hz: 340, gain: 0.22, resonance: 4 },
+};
+function updateRumble(c, site, near, buffet) {
+  const surface = c.onGround && c.spec.type === 'plane' && surfaceAt(site, c.p[0], c.p[2]);
+  const roll = rolling[surface];
+  if (!near || (!roll && !buffet)) { set(rumbleG.gain, 0, 0.035); return; }
+  if (roll) {
+    const speed = Math.hypot(c.v[0], c.v[2]), k = Math.min(1, speed / 14);
+    set(rumble.playbackRate, 0.55 + k);
+    set(rumbleF.frequency, roll.hz * (0.65 + k * 0.6));
+    set(rumbleF.Q, roll.resonance);
+    set(rumbleG.gain, near * roll.gain * Math.sqrt(Math.max(0, k - 0.02)));
+  } else {
+    set(rumble.playbackRate, 0.7);
+    set(rumbleF.frequency, 145);
+    set(rumbleF.Q, 2);
+    set(rumbleG.gain, near * buffet * (0.45 + 0.12 * Math.sin(c.time * 39)), 0.02);
+  }
 }

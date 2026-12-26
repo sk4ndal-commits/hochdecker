@@ -4,6 +4,7 @@ import { profile, save } from './save.js';
 import { MODELS, modelById } from './models.js';
 import { WINDS, Wind } from './wind.js';
 import { Craft, STEP } from './physics.js';
+import { buffetLevel, landingReport } from './feedback.js';
 import { clearEffects, touchdown, splash, updateEffects } from './effects.js';
 import { buildCraft, animate } from './build.js';
 import { PILOT, heightAt, hitsSolid, pilot, setLocation, locationId, updateField, aimSun } from './field.js';
@@ -15,7 +16,7 @@ import { initAudio, updateAudio, applyVolume, sfx } from './audio.js';
 import { updateHud, banner, clearBanner, hint, clearTrail } from './hud.js';
 
 const V3 = THREE.Vector3, pos = new V3(), quat = new THREE.Quaternion(), prev = { p: [0, 0, 0], q: [0, 0, 0, 1] };
-let mesh = null, debris = [], acc = 0, last = 0, crashT = 0, flown = 0, airborne = false, touchV = 0, warned = 0, menuA = 0.6, tipT = 0;
+let mesh = null, debris = [], acc = 0, last = 0, crashT = 0, flown = 0, airborne = false, landing = null, warned = 0, menuA = 0.6, tipT = 0;
 G.wind = new Wind(profile.wind.speed, profile.wind.from, profile.wind.gust); setLocation(profile.location, G.wind);
 G.wind.setThermals(profile.wind.lift, heightAt);
 
@@ -58,7 +59,7 @@ function toRunway() {
   } else if (c.heli) c.reset();
   else c.reset(-right * (c.carrier ? 54 : G.model.start || 22), 0, heading);
   c.beginner = profile.settings.beginner; resetSticks(); clearTrail(); clearBanner(); resetSoaring(c); c.climb = 0;
-  Object.assign(prev, { p: c.p.slice(), q: c.q.slice() }); acc = 0; crashT = 0; flown = 0; airborne = false; tipT = 0; freshView();
+  Object.assign(prev, { p: c.p.slice(), q: c.q.slice() }); acc = 0; crashT = 0; flown = 0; airborne = false; landing = null; tipT = 0; freshView();
   if (G.state !== 'menu') refresh();
 }
 // Separate in the carrier aircraft's frame and keep flying the orbiter.
@@ -136,22 +137,29 @@ function fly(dt) {
   acc = Math.min(acc + dt, 0.1);
   while (acc >= STEP) {
     prev.p = c.p.slice(); prev.q = c.q.slice(); const was = c.onGround, stage = c.stage;
+    const vx = c.v[0], vz = c.v[2];
     G.wind.step(STEP); c.step(G.sticks); acc -= STEP;
     if (c.rocket && stage !== c.stage && c.running) separateStage(c, stage);
     if (!c.crashed && c.height < 60 && hitsSolid(c.p)) c.crash();
     if (c.crashed) { crash(); return; }
     if (!was && c.onGround && airborne) {
-      touchV = c.touch; if (c.touch > 0.25) sfx.touch(c.touch);
+      // Keep the first contact through any small bounces during rollout.
+      landing ??= landingReport(Math.hypot(vx, vz), c.touch);
+      if (c.touch > 0.25) sfx.touch(c.touch);
       touchdown(c, locationId);
     }
   }
   c.climb = lerp(c.climb || 0, c.v[1], 1 - Math.exp(-dt * 2.5)); G.flown = flown;
-  if (!c.onGround) { flown += dt; if (c.height > 1.5) airborne = true; }
+  if (!c.onGround) {
+    flown += dt;
+    if (c.height > 1.5) { airborne = true; landing = null; }
+  }
   const slow = Math.hypot(...c.v) < 0.4;
-  if (airborne && slow && c.height < 0.6 && c.up()[1] > 0.7) {
+  if (landing && c.onGround && slow && c.up()[1] > 0.7) {
     airborne = false; const t = Math.round(flown); flown = 0;
     let extra = ''; if (c.tow) { const old = profile.best[G.model.id] || 0; if (t > old) { profile.best[G.model.id] = t; save(); extra = old ? ', your longest flight' : ''; } else extra = `, your best is ${Math.floor(old / 60)}:${String(old % 60).padStart(2, '0')}`; }
-    banner(touchV < 0.5 ? 'Smooth landing' : touchV < 1.4 ? 'Landed' : 'Firm landing', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} in the air${extra}`, 4);
+    banner(landing.title, `${landing.stats}\n${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')} in the air${extra}`, 5);
+    landing = null;
   }
   tipT = slow && c.height < 0.6 && c.up()[1] < 0.5 ? tipT + dt : 0;
   const dist = Math.hypot(c.p[0] - PILOT.x, c.p[2] - PILOT.z);
@@ -293,13 +301,20 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && G.s
 // ---------- frame loop ----------
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize);
-const qa = new THREE.Quaternion(), dir = new V3();
+const shake = new THREE.Euler(), qa = new THREE.Quaternion(), dir = new V3();
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min((now - last) / 1000 || 0, 0.1); last = now; const c = G.craft;
   if (G.state === 'fly') fly(dt); else { readInput(dt); if (G.state === 'menu') for (let t = 0; t < dt; t += 0.02) G.wind.step(0.02); }
   const k = G.state === 'menu' ? 1 : clamp(acc / STEP, 0, 1), cc = G.craft;
   pos.set(...prev.p).lerp(tmp.set(...cc.p), k); quat.set(...prev.q).slerp(qa.set(...cc.q), k);
+  // Apply buffet only to the rendered airframe and its mounted cameras.
+  const buffet = buffetLevel(cc);
+  if (buffet) {
+    const t = cc.time;
+    shake.set(buffet * 0.004 * Math.sin(53 * t), 0, buffet * (0.008 * Math.sin(67 * t) + 0.004 * Math.sin(39 * t)));
+    quat.multiply(qa.setFromEuler(shake));
+  }
   const wasUp = !!mesh.userData.up, fold = mesh.userData.fold || 0;
   if (!cc.crashed) {
     mesh.position.copy(pos); mesh.quaternion.copy(quat);
@@ -314,7 +329,8 @@ function frame(now) {
     updateEffects(mesh, cc, dt);
     updateHud(dt, profile.view === 'above' ? 0 : -Math.atan2(dir.x, -dir.z)); drawTouch();
   } else if (!$('tab-opts').hidden) { const n = status.pad ? `Connected: ${status.pad.replace(/\s*\(.*$/, '')}` : 'Nothing connected yet. Plug it in and move a stick.'; if ($('padname').textContent !== n) $('padname').textContent = n; $('padclear').hidden = !status.custom; }
-  const d = camera.position.distanceTo(pos), away = tmp.copy(pos).sub(camera.position).normalize().dot(dir.set(...cc.v)); updateAudio(dt, cc, d, ['pilot', 'flyby'].includes(profile.view) ? away : 0, G.wind.speed, G.state === 'fly' && !cc.crashed);
+  const d = camera.position.distanceTo(pos), away = tmp.copy(pos).sub(camera.position).normalize().dot(dir.set(...cc.v));
+  updateAudio(dt, cc, d, ['pilot', 'flyby'].includes(profile.view) ? away : 0, G.wind.speed, G.state === 'fly' && !cc.crashed, locationId, buffet);
   draw(dt);
 }
 await document.fonts.load('600 20px Barlow').catch(() => {}); // the wing lettering uses it

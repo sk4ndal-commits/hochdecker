@@ -1,11 +1,17 @@
 // Everything drawn over the view: numbers, map, stick display, messages.
 import { $, G, clamp } from './core.js';
+import { approachEnd } from './feedback.js';
 import { profile } from './save.js';
 import { PILOT, locationId, groundColor, solids, houses } from './field.js';
 
 const text = (id, s) => { const e = $(id); if (e.textContent !== s) e.textContent = s; };
 let bannerT = 0;
-export function banner(title, sub = '', secs = 2.5) { const b = $('banner'); b.textContent = title; if (sub) { const s = document.createElement('small'); s.textContent = sub; b.append(s); } b.classList.add('on'); bannerT = secs; }
+export function banner(title, sub = '', secs = 2.5) {
+  const b = $('banner'); b.textContent = title;
+  if (sub) { const s = document.createElement('small'); s.textContent = sub; b.append(s); }
+  b.classList.toggle('summary', sub.includes('\n'));
+  b.classList.add('on'); bannerT = secs;
+}
 export function clearBanner() { bannerT = 0; $('banner').classList.remove('on'); }
 export const hint = s => text('hint', s);
 
@@ -67,6 +73,13 @@ function drawMap(c) {
   if (mapped !== locationId) { paintLand(); mapped = locationId; } const g = map, S = 380, dx = c.p[0] - PILOT.x, dz = c.p[2] - PILOT.z, far = Math.hypot(dx, dz); span += (Math.max(85, far * 0.72 + 25) - span) * 0.1;
   const cx = PILOT.x + dx / 2, cz = PILOT.z - 6 + dz / 2, k = S / 2 / span, X = x => S / 2 + (x - cx) * k, Z = z => S / 2 + (z - cz) * k;
   g.fillStyle = '#6b7348'; g.fillRect(0, 0, S, S); g.drawImage(land, X(-LAND), Z(-LAND), LAND * 2 * k, LAND * 2 * k);
+  const end = approachEnd(c, locationId);
+  if (end) {
+    g.save(); g.setLineDash([12, 9]); g.beginPath();
+    g.moveTo(X(end), Z(0)); g.lineTo(X(end + Math.sign(end) * 260), Z(0));
+    g.strokeStyle = 'rgba(20,28,35,.48)'; g.lineWidth = 5; g.stroke();
+    g.strokeStyle = 'rgba(255,227,156,.9)'; g.lineWidth = 3; g.stroke(); g.restore();
+  }
   g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 3; g.beginPath(); trail.forEach(([x, z], i) => i ? g.lineTo(X(x), Z(z)) : g.moveTo(X(x), Z(z))); g.stroke();
   g.fillStyle = '#15191c'; g.beginPath(); g.arc(X(PILOT.x), Z(PILOT.z), 10, 0, 7); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.arc(X(PILOT.x), Z(PILOT.z), 7, 0, 7); g.fill();
   const bar = [20, 50, 100, 200, 500].find(b => b * k > 55) || 500; g.fillStyle = 'rgba(16,20,23,.74)'; g.fillRect(0, S - 40, bar * k + 90, 40); g.strokeStyle = g.fillStyle = '#fff'; g.lineWidth = 3; g.beginPath(); g.moveTo(12, S - 24); g.lineTo(12, S - 14); g.lineTo(12 + bar * k, S - 14); g.lineTo(12 + bar * k, S - 24); g.stroke(); g.font = '500 21px Barlow, sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(`${bar} m`, 20 + bar * k, S - 19);

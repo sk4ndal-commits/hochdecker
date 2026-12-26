@@ -1,6 +1,7 @@
 // Camera-facing patches of mist, drawn in one batch for either camera.
 import { scene, smooth } from './core.js';
-import { onDeck, SHIP_SPEED } from './deck.js';
+import { surfaceAt } from './feedback.js';
+import { SHIP_SPEED } from './deck.js';
 import { rot } from './physics.js';
 
 const pool = Array.from({ length: 1024 }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3() }));
@@ -56,7 +57,8 @@ export function touchdown(c, site) {
   for (const wheel of c.spec.wheels) {
     if (wheel[3]) continue;
     const r = rot(c.q, wheel), x = c.p[0] + r[0], z = c.p[2] + r[2];
-    if (!(site === 'carrier' && onDeck(x, z)) && !(site === 'kennedy' && Math.abs(x) <= 100 && Math.abs(z) <= 8)) continue;
+    const surface = surfaceAt(site, x, z);
+    if (!surface || surface === 'grass') continue;
     for (let i = 0; i < 12; i++) {
       const t = rand() * 0.035;
       p.set(x + t * c.v[0], 0.04, z + t * c.v[2]);
