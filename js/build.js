@@ -1,4 +1,5 @@
 // Builds the aircraft in code: lofted fuselages, wings with real aerofoil sections and moving control surfaces.
+import { fluted, glass, glaze, shade, skin } from './finish.js';
 import { SCALE, detailScale, saturn } from './scale.js';
 import { modelById } from './models.js';
 import { hue, canvasTex } from './core.js';
@@ -27,17 +28,21 @@ function loft(rings, color, TH = 256, TW = 256) {
     for (let j = 0; j < n; j++) (s > 0) === turn ? idx.push(at, at + 2 + j, at + 1 + j) : idx.push(at, at + 1 + j, at + 2 + j);
   }
   g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(NN, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+  let hasGlass = false;
   const px = new Uint8Array(TW * TH * 4), q = [0, 0, 0];
   for (let y = 0; y < TH; y++) {
     const v = y / (TH - 1) * (m - 1), i = Math.min(m - 2, Math.floor(v)), fv = v - i, A = rings[i], B = rings[i + 1];
     for (let x = 0; x < TW; x++) {
       const u = (x + 0.5) / TW * n, j = Math.floor(u) % n, j2 = (j + 1) % n, fu = u - Math.floor(u);
       for (let k = 0; k < 3; k++) q[k] = (A[j][k] * (1 - fu) + A[j2][k] * fu) * (1 - fv) + (B[j][k] * (1 - fu) + B[j2][k] * fu) * fv;
-      const c = color(q), o = (y * TW + x) * 4; px[o] = c >> 16; px[o + 1] = c >> 8 & 255; px[o + 2] = c & 255; px[o + 3] = 255;
+      const c = color(q), o = (y * TW + x) * 4; px[o] = c >> 16; px[o + 1] = c >> 8 & 255; px[o + 2] = c & 255; px[o + 3] = c > 0xffffff ? 0 : 255;
+      if (c > 0xffffff) hasGlass = true;
     }
   }
   const t = new THREE.DataTexture(px, TW, TH, THREE.RGBAFormat); t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.wrapS = THREE.RepeatWrapping; t.encoding = THREE.sRGBEncoding; t.needsUpdate = true;
-  return new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: t, side: THREE.DoubleSide, roughness: 0.38, metalness: 0, envMapIntensity: 0.5 }));
+  const mat = new THREE.MeshStandardMaterial({ map: t, side: THREE.DoubleSide, roughness: 0.38, envMapIntensity: 0.5 });
+  if (hasGlass) glaze(mat, px, TW, TH);
+  return new THREE.Mesh(g, mat);
 }
 // Fuselage from sections [z, half width, top, bottom, squareness], smoothly filled in between.
 function body(sections, color, sub = 7, seg = 32, detail = 512) {
@@ -51,7 +56,6 @@ function body(sections, color, sub = 7, seg = 32, detail = 512) {
   }
   return loft(rings, color, detail, 512);
 }
-const shade = (c, k) => ((c >> 16) * k << 16) | ((c >> 8 & 255) * k << 8) | (c & 255) * k;
 // Registration letters painted on the wing: on top of the right half, under the left half, as on full-size aircraft.
 function letters(text, color, x0, x1, f0, f1) {
   const c = document.createElement('canvas'), W = 512, H = 128; c.width = W; c.height = H; const g = c.getContext('2d');
@@ -64,7 +68,7 @@ function letters(text, color, x0, x1, f0, f1) {
   at.color = color; return at;
 }
 // Wing piece between spans x0..x1 and chord fractions a..b, with its hinge line at the origin.
-function foil({ sweep = 0, res = 256, x0, x1, a, b, chord, tip = chord, span, hinge = 0.75, thick = 0.12, camber = 0, color, steps = 10, decal = null, ribs = 9 }) {
+function foil({ sweep = 0, res = 256, x0, x1, a, b, chord, tip = chord, span, hinge = 0.75, thick = 0.12, camber = 0, color, steps = 10, decal = null, ribs = 9, panels = false }) {
   const rings = [], y = (f, s) => s * thick * 5 * (0.2969 * Math.sqrt(f) - 0.126 * f - 0.3516 * f * f + 0.2843 * f ** 3 - 0.1036 * f ** 4) + camber * 4 * f * (1 - f);
   for (let i = 0; i <= steps; i++) {
     const x = x0 + (x1 - x0) * i / steps, u = Math.abs(x) / span, c = chord + (tip - chord) * u, ring = [], K = 12;
@@ -76,13 +80,19 @@ function foil({ sweep = 0, res = 256, x0, x1, a, b, chord, tip = chord, span, hi
   return loft(rings, p => {
     const u = Math.abs(p[0]) / span, c = chord + (tip - chord) * u, pz = p[2] - Math.abs(p[0]) * sweep, f = pz / c + hinge, top = p[1] >= mid(f) * c - 2e-4;
     const mark = decal && decal(p[0], pz / chord + hinge, top); let k = mark ? decal.color ?? mark : color(u, top, f);
+    if (panels) {
+      // Inspection cover and leading-edge joint on metal wings.
+      const d = Math.hypot((u - 0.82) * span, (f - 0.41) * c);
+      if (top && Math.abs(d - 0.014) < 0.002) return shade(k, 0.69);
+      return Math.abs(f - 0.16) < 0.005 || Math.abs(u - 0.735) < 0.003 ? shade(k, 0.84) : k;
+    }
     // covering film shows the ribs and spar underneath as faint lines
     const rib = Math.abs(u * ribs - Math.round(u * ribs)) / ribs * span < 0.0022 || Math.abs(f - 0.3) * c < 0.0016;
     return rib ? shade(k, 0.93) : k;
   }, decal ? 512 : res, res);
 }
-function rod(a, b, r, mat = metal, r2 = r) {
-  const A = V(...a), B = V(...b), d = B.clone().sub(A), m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r, d.length(), 10), mat);
+function rod(a, b, r, mat = metal, r2 = r, segments = 10) {
+  const A = V(...a), B = V(...b), d = B.clone().sub(A), m = new THREE.Mesh(new THREE.CylinderGeometry(r2, r, d.length(), segments), mat);
   m.position.copy(A).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize()); return m;
 }
 // A small bright lens with a soft halo. Parenting each light to its mounting
@@ -110,10 +120,19 @@ function helicopterLights(parts, tail, pod, span, y, z, beacon, nose) {
   parts.landing = [lamp(pod, ...nose, 0xfff4ce, 0.105)];
 }
 
-function wheel(parts, x, y, z, r, w) {
-  const g = new THREE.Group(), t = new THREE.Mesh(new THREE.TorusGeometry(r - w / 2, w / 2, 12, 26), rubber), h = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.5, r * 0.5, w * 0.7, 16), metal);
+const brake = solid(0x777b7e, 0.43, 0.78), strut = solid(0x999e9e, 0.42, 0.52);
+function wheel(parts, x, y, z, r, w, braked = false) {
+  const g = new THREE.Group(), hub = r * (braked ? 0.405 : 0.5);
+  const t = new THREE.Mesh(new THREE.TorusGeometry(r - w / 2, w / 2, 12, 26), rubber);
+  const h = new THREE.Mesh(new THREE.CylinderGeometry(hub, hub, w * 0.76, 20), metal);
+  if (braked) {
+    // A recessed disc and a polished axle share the wheel's rotation.
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.6, r * 0.6, w * 0.69, 28), brake);
+    disc.rotation.z = Math.PI / 2;
+    g.add(disc, rod([-w * 0.47, 0, 0], [w * 0.47, 0, 0], r * 0.15, strut));
+  }
   // Off-centre hub bolt makes rotation visible from either side.
-  const bolt = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.095, r * 0.095, w * 0.78, 8), carbon);
+  const bolt = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.095, r * 0.095, w * 0.82, 8), carbon);
   bolt.rotation.z = Math.PI / 2; bolt.position.y = r * 0.31; g.add(bolt);
   parts.wheels.push({ hub: g, radius: r, rate: 0 });
   t.rotation.y = Math.PI / 2; h.rotation.z = Math.PI / 2; g.add(t, h); g.position.set(x, y + r, z); return g;
@@ -138,7 +157,7 @@ function halfWing(root, parts, spec, w, look, s, second) {
   const half = w.span / 2, sweep = w.sweep || 0, slot = spec.throws.flap || spec.throws.brake, tag = second ? '2' : '', th = look.thick;
   const g = new THREE.Group(); g.position.set(0, w.y + (look.lift || 0), w.z + w.chord * 0.5 - sweep * half * 0.42); g.rotation.z = s * w.dihedral * RAD;
   const o = { chord: w.chord, tip: w.chord * w.taper, span: half, thick: th, camber: w.camber ? 0.025 : 0, color: look.wing, sweep };
-  g.add(foil({ ...o, x0: 0, x1: s * half, a: 0, b: 0.745, steps: 24, decal: !second && look.decal || look.reg && !second && letters(look.reg[0], look.reg[1], half * (look.regAt || [0.2, 0.68])[0], half * (look.regAt || [0.2, 0.68])[1], 0.2, 0.62) }));
+  g.add(foil({ ...o, x0: 0, x1: s * half, a: 0, b: 0.745, steps: 24, panels: look.jet || spec.id === 'mustang', decal: !second && look.decal || look.reg && !second && letters(look.reg[0], look.reg[1], half * (look.regAt || [0.2, 0.68])[0], half * (look.regAt || [0.2, 0.68])[1], 0.2, 0.62) }));
   const cut = slot ? 0.5 : 0.12, tipCut = 0.95, still = (a, b, n) => g.add(foil({ ...o, x0: s * half * a, x1: s * half * b, a: 0.745, b: 1, steps: n, res: 128 }));
   if (spec.throws.flap && !second) { const f = hinged(sweep, s); f.add(foil({ ...o, x0: s * half * 0.08, x1: s * half * (cut - 0.01), a: 0.75, b: 1, res: 128 })); g.add(f); parts[s < 0 ? 'flapL' : 'flapR'] = f; horn(f, s * half * 0.28, half * 0.28 * sweep); still(0, 0.075, 2); }
   else still(0, cut - 0.01, 6);
@@ -154,7 +173,7 @@ function halfWing(root, parts, spec, w, look, s, second) {
 
 function plane(spec, look) {
   const root = new THREE.Group(), parts = { wheels: [], tips: [], strobes: [], landing: [] }, w = spec.wing, half = w.span / 2;
-  const hull = new THREE.Group(); hull.add(body(look.sections, look.hull, 7, 32, look.detail)); root.add(hull);
+  const hull = new THREE.Group(); hull.add(body(look.sections, skin(spec.id, look.hull), 7, 32, look.detail || (look.jet ? 1024 : 512))); root.add(hull);
   for (const s of [-1, 1]) {
     const wing = halfWing(root, parts, spec, w, look, s, false);
     wingLights(wing, parts, w, s);
@@ -213,7 +232,11 @@ function plane(spec, look) {
   spec.wheels.forEach(([x, y, z, steer]) => {
     if (look.retract && z < 0.5) { // folds away in flight: main legs inwards into the wing, or backwards into the fuselage
       const r = steer ? r2 : r1, top = steer ? spec.belly + 0.045 : look.retract === 'in' ? w.y : Math.max(w.y, -0.02) - 0.02, leg = new THREE.Group(); leg.position.set(x, top, z);
-      leg.add(wheel(parts, 0, y - top, 0, r, rw), rod([steer ? 0 : -Math.sign(x) * rw * 0.75, y - top + r, 0], [0, 0, 0], 0.0065, metal), rod([-rw * 0.8, y - top + r, 0], [rw * 0.8, y - top + r, 0], 0.004, metal));
+      const axle = [steer ? 0 : -Math.sign(x) * rw * 0.75, y - top + r, 0];
+      const sleeve = axle.map(a => a * 0.65);
+      leg.add(wheel(parts, 0, y - top, 0, r, rw, !steer),
+        rod(axle, sleeve, 0.005, metal), rod(sleeve, [0, 0, 0], 0.009, strut),
+        rod([-rw * 0.8, axle[1], 0], [rw * 0.8, axle[1], 0], 0.004, metal));
       leg.userData = { axis: steer || look.retract === 'back' ? 'x' : 'z', to: steer || look.retract === 'back' ? -1.62 : -Math.sign(x) * 1.55, hide: look.retract === 'back' || !!steer, z, aft: !steer && !look.jet ? 0.1 : 0 }; parts.legs.push(leg); gear.add(leg); return;
     }
     if (look.sunk) { gear.add(steer ? rod([0, y + 0.012, z - 0.05], [0, y + 0.004, z + 0.02], 0.004, carbon) : wheel(parts, x, y, z, r1, rw)); return; }
@@ -232,7 +255,7 @@ function plane(spec, look) {
   if (look.pilot) { // open cockpit
     const [y, z] = look.pilot, head = new THREE.Mesh(new THREE.SphereGeometry(0.024, 18, 14), solid(0x5a3b22, 0.7)); head.position.set(0, y + 0.026, z); const goggles = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.011, 0.01), solid(0x14181b, 0.15)); goggles.position.set(0, y + 0.029, z - 0.021);
     const rim = new THREE.Mesh(new THREE.TorusGeometry(0.036, 0.005, 10, 28), solid(0x2a1c12, 0.7)); rim.rotation.x = Math.PI / 2; rim.scale.y = 1.35; rim.position.set(0, y, z); const hole = new THREE.Mesh(new THREE.CircleGeometry(0.036, 28), solid(0x0b0b0b, 1)); hole.rotation.x = -Math.PI / 2; hole.scale.y = 1.35; hole.position.set(0, y - 0.001, z);
-    const screen = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.032, 18, 1, true, Math.PI * 0.62, Math.PI * 0.76), new THREE.MeshStandardMaterial({ color: 0xaebfc8, transparent: true, opacity: 0.35, roughness: 0.05, side: THREE.DoubleSide })); screen.position.set(0, y + 0.014, z - 0.012); hull.add(head, goggles, rim, hole, screen);
+    const screen = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.032, 18, 1, true, Math.PI * 0.62, Math.PI * 0.76), new THREE.MeshStandardMaterial({ color: 0xaebfc8, transparent: true, opacity: 0.35, roughness: 0.09, side: THREE.DoubleSide })); screen.position.set(0, y + 0.014, z - 0.012); hull.add(head, goggles, rim, hole, screen);
   }
   if (look.exhaust) for (const s of [-1, 1]) for (let i = 0; i < 6; i++) hull.add(rod([s * 0.046, 0.03, -0.31 + i * 0.024], [s * 0.06, 0.024, -0.3 + i * 0.024], 0.0058, solid(0x3b2f28, 0.5, 0.7)));
   if (look.scoop) { hull.add(body([[-0.02, 0.03, -0.062, -0.1, 2.6], [0.03, 0.036, -0.058, -0.114, 2.6], [0.16, 0.034, -0.056, -0.11, 2.6], [0.32, 0.016, -0.045, -0.062, 2.3]], p => p[2] < -0.016 ? 0x07080a : look.scoop)); }
@@ -242,7 +265,14 @@ function plane(spec, look) {
   if (look.rails) for (const s of [-1, 1]) root.add(rod([s * half, w.y, w.z + 0.19], [s * half, w.y, w.z + 0.4], 0.0055, solid(0x949ca1)));
   if (look.intake) { hull.add(body([[-0.33, 0.044, -0.05, -0.098, 2.8], [-0.2, 0.048, -0.045, -0.104, 2.8], [0.1, 0.05, -0.04, -0.094, 2.6], [0.42, 0.03, -0.035, -0.06, 2.3]], p => p[2] < -0.326 ? 0x07080a : 0x7d868c)); const m = new THREE.Mesh(new THREE.CircleGeometry(1, 28), solid(0x050607, 1)); m.scale.set(0.038, 0.019, 1); m.position.set(0, -0.074, -0.3315); hull.add(m); }
   // All exhaust faces on one aircraft share the same engine-speed colour.
-  if (look.jet && spec.motor) parts.hot = new THREE.MeshBasicMaterial({ color: 0x120a06 });
+  if (look.jet && spec.motor) {
+    const map = canvasTex(128, 128, g => {
+      const glow = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+      for (const [at, color] of [[0, '#888'], [0.38, '#bbb'], [0.75, '#fff'], [0.91, '#eee'], [1, '#666']]) glow.addColorStop(at, color);
+      g.fillStyle = glow; g.fillRect(0, 0, 128, 128);
+    });
+    parts.hot = new THREE.MeshBasicMaterial({ color: 0x120a06, map });
+  }
   if (SCALE[spec.id]) {
     detailScale(root, parts, spec, { body, rod, solid, metal, carbon });
     if (spec.payload) {
@@ -255,7 +285,7 @@ function plane(spec, look) {
   } else if (look.jet) { // air intakes beside the fuselage and the hot nozzle
     const [ny, nz, nr] = look.nozzle || [0.012, 0.69, 0.04];
     if (!look.intake) for (const s of [-1, 1]) { const i = body([[-0.2, 0.03, 0.036, -0.04, 3.4], [-0.1, 0.032, 0.038, -0.042, 3.2], [0.12, 0.026, 0.03, -0.036, 2.8], [0.36, 0.006, 0.012, -0.014, 2.4]], p => p[2] < -0.197 ? 0x07080a : look.trunk); i.position.set(s * 0.056, 0, -0.01); i.rotation.y = -s * 0.05; hull.add(i); const m = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.062), solid(0x050607, 1)); m.position.set(s * 0.066, -0.002, -0.2125); hull.add(m); }
-    const n = new THREE.Mesh(new THREE.CylinderGeometry(nr, nr * 0.85, 0.07, 28, 1, true), solid(0x4c4743, 0.4, 0.85)); n.rotation.x = -Math.PI / 2; n.position.set(0, ny, nz); hull.add(n);
+    const n = fluted(nr, nr * 0.85, 0.07, solid(0x77716b, 0.37, 0.8)); n.rotation.x = -Math.PI / 2; n.position.set(0, ny, nz); hull.add(n);
     const hot = new THREE.Mesh(new THREE.CircleGeometry(nr * 0.9, 28), parts.hot); hot.position.set(0, ny, nz - 0.01); hull.add(hot);
   }
   root.userData = parts; return cast(root);
@@ -267,13 +297,16 @@ function quadcopter(spec) {
   plate(0.062, 0.004, 0.19, 0); plate(0.058, 0.003, 0.17, 0.034); for (const x of [-0.024, 0.024]) for (const z of [-0.07, -0.02, 0.03, 0.075]) frame.add(rod([x, 0, z], [x, 0.034, z], 0.0028, solid(0xa81f1a, 0.35, 0.6)));
   for (let i = 0; i < 3; i++) plate(0.036, 0.0016, 0.036, 0.009 + i * 0.008, solid(0x16321f, 0.5)); // the electronics between the plates
   const batt = plate(0.04, 0.034, 0.105, 0.054, solid(0x23272b, 0.6)); batt.position.z = 0.012; const label = plate(0.0405, 0.018, 0.06, 0.054, solid(0xe9ab17, 0.5)); label.position.z = 0.012; for (const z of [-0.022, 0.046]) plate(0.044, 0.038, 0.012, 0.054, solid(0x111213, 0.95)).position.z = z;
-  const cam = new THREE.Group(); cam.position.set(0, 0.018, -0.093); cam.rotation.x = spec.tilt; const cb = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.024, 0.018), servo), lens = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0095, 0.014, 20), solid(0x0a0d10, 0.08)); lens.rotation.x = Math.PI / 2; lens.position.z = -0.014; cam.add(cb, lens); frame.add(cam);
+  const cam = new THREE.Group(); cam.position.set(0, 0.018, -0.093); cam.rotation.x = spec.tilt;
+  const cb = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.024, 0.018), servo), lens = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0095, 0.014, 20), solid(0x0b1c2a, 0.08)); lens.rotation.x = Math.PI / 2; lens.position.z = -0.014;
+  const bezel = new THREE.Mesh(new THREE.TorusGeometry(0.008, 0.0009, 6, 24), strut);
+  bezel.position.z = -0.021; cam.add(cb, lens, bezel); frame.add(cam);
   for (const s of [-1, 1]) frame.add(rod([s * 0.018, 0.034, 0.085], [s * 0.045, 0.095, 0.125], 0.0016, carbon));
   root.add(frame);
   parts.strobes = [lamp(frame, 0, 0.035, 0.085, 0xf2fbff, 0.07)];
   parts.landing = [lamp(frame, 0, -0.003, -0.095, 0xfff4ce, 0.055)];
   for (const x of [-1, 1]) for (const z of [-1, 1]) {
-    const arm = new THREE.Group(); arm.add(rod([x * 0.02, 0, z * 0.03], [x * A, 0, z * A], 0.0085, carbon, 0.0065)); const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.0155, 0.02, 22), metal); m.position.set(x * A, 0.016, z * A); const foot = rod([x * A * 0.73, 0, z * A * 0.73], [x * 0.12, -0.066, z * 0.12], 0.004, carbon); arm.add(m, foot);
+    const arm = new THREE.Group(); arm.add(rod([x * 0.02, 0, z * 0.03], [x * A, 0, z * A], 0.0085, carbon, 0.0065)); const m = fluted(0.0155, 0.0155, 0.02, metal, false); m.position.set(x * A, 0.016, z * A); const foot = rod([x * A * 0.73, 0, z * A * 0.73], [x * 0.12, -0.066, z * 0.12], 0.004, carbon); arm.add(m, foot);
     if (z < 0) lamp(arm, x * A * 0.8, -0.01, z * A * 0.8, x < 0 ? 0xff2415 : 0x13ff65, 0.055);
     const led = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.004, 0.008), new THREE.MeshBasicMaterial({ color: z < 0 ? 0xf4f6f4 : 0xe0241a })); led.position.set(x * A * 0.8, -0.008, z * A * 0.8); led.rotation.y = -x * z * 0.78; arm.add(led);
     const p = new THREE.Group(); p.position.set(x * A, R.y - 0.004, z * A); for (let i = 0; i < 3; i++) { const b = foil({ x0: 0.008, x1: R.r, a: 0, b: 1, chord: 0.026, tip: 0.014, span: R.r, thick: 0.1, hinge: 0.4, res: 16, steps: 5, color: () => z < 0 ? 0xc4481c : 0x2b2e31 }); b.rotation.x = 0.17; const g = new THREE.Group(); g.rotation.y = i * 2.094; g.add(b); p.add(g); } arm.add(p);
@@ -286,21 +319,21 @@ const LOOKS = {
   trainer: {
     reg: ['D-EHTR', 0x1d2f45], thick: 0.13, lift: 0.004, wheels: [0.036, 0.032, 0.024], spinner: 0xb3261e,
     sections: [[-0.37, 0.03, 0.03, -0.03, 2], [-0.35, 0.044, 0.042, -0.046, 2.3], [-0.24, 0.052, 0.052, -0.058, 3.2], [-0.15, 0.055, 0.058, -0.06, 3.6], [-0.07, 0.055, 0.106, -0.06, 4], [0.14, 0.053, 0.104, -0.06, 4], [0.24, 0.046, 0.062, -0.052, 3.4], [0.5, 0.028, 0.045, -0.022, 3], [0.87, 0.009, 0.03, 0.004, 2.6]],
-    hull: p => p[1] > 0.022 && p[1] < 0.092 && p[2] > -0.135 && p[2] < 0.13 && !(Math.abs(p[2] - 0.0) < 0.008) ? 0x14191d : p[1] < -0.012 - p[2] * 0.02 ? 0xb3261e : 0xeeeeea,
+    hull: p => p[1] > 0.022 && p[1] < 0.092 && p[2] > -0.135 && p[2] < 0.13 && !(Math.abs(p[2] - 0.0) < 0.008) ? glass(0x14191d) : p[1] < -0.012 - p[2] * 0.02 ? 0xb3261e : 0xeeeeea,
     wing: (u, top, f) => top ? (u > 0.86 ? 0xb3261e : u > 0.835 ? 0x1d2f45 : 0xeeeeea) : (u > 0.76 ? 0x1d2f45 : 0xeeeeea),
     tail: (u, top) => top ? (u > 0.6 ? 0xb3261e : 0xeeeeea) : 0x1d2f45, fin: u => u > 0.55 ? 0xb3261e : u > 0.45 ? 0x1d2f45 : 0xeeeeea,
   },
   bush: {
     reg: ['D-MBSH', 0x17181a], thick: 0.14, lift: 0.004, wheels: [0.066, 0.02, 0.055], spinner: 0x222222, strut: [-0.09, 0.07], strutColor: 0xe9ab17,
     sections: [[-0.37, 0.036, 0.034, -0.036, 2], [-0.34, 0.058, 0.05, -0.062, 2.3], [-0.22, 0.066, 0.06, -0.078, 3], [-0.15, 0.067, 0.066, -0.08, 3.5], [-0.07, 0.066, 0.124, -0.08, 4], [0.16, 0.062, 0.124, -0.076, 4], [0.32, 0.05, 0.076, -0.056, 3.2], [0.6, 0.03, 0.054, -0.02, 2.8], [0.96, 0.009, 0.036, 0.008, 2.5]],
-    hull: p => p[1] > 0.03 && p[1] < 0.112 && p[2] > -0.14 && p[2] < 0.24 && Math.abs(p[2] - 0.02) > 0.008 && p[1] > 0.03 + Math.max(0, p[2] - 0.12) * 0.3 ? 0x14191d : Math.abs(p[1] - (0.004 + Math.max(0, p[2]) * 0.03)) < 0.0085 && p[2] > -0.3 ? 0x17181a : 0xe9ab17,
+    hull: p => p[1] > 0.03 && p[1] < 0.112 && p[2] > -0.14 && p[2] < 0.24 && Math.abs(p[2] - 0.02) > 0.008 && p[1] > 0.03 + Math.max(0, p[2] - 0.12) * 0.3 ? glass(0x14191d) : Math.abs(p[1] - (0.004 + Math.max(0, p[2]) * 0.03)) < 0.0085 && p[2] > -0.3 ? 0x17181a : 0xe9ab17,
     wing: (u, top, f) => top ? (Math.abs(f - 0.16) < 0.035 && u > 0.1 ? 0x17181a : 0xe9ab17) : 0xe9ab17,
     tail: () => 0xe9ab17, fin: u => 0xe9ab17,
   },
   aero: {
     thick: 0.13, wheels: [0.036, 0.016, 0.022], spinner: 0xe9eaea,
     sections: [[-0.36, 0.036, 0.034, -0.036, 2], [-0.33, 0.06, 0.05, -0.062, 2.2], [-0.2, 0.066, 0.06, -0.07, 2.5], [-0.1, 0.064, 0.072, -0.07, 2.5], [-0.02, 0.06, 0.128, -0.068, 2.1], [0.1, 0.056, 0.138, -0.064, 2.1], [0.24, 0.048, 0.098, -0.056, 2.2], [0.5, 0.032, 0.064, -0.028, 2.4], [0.8, 0.01, 0.045, -0.002, 2.4]],
-    hull: p => p[1] > 0.062 && p[2] > -0.09 && p[2] < 0.21 ? 0x101417 : p[1] > 0.012 - (p[2] + 0.1) * 0.05 ? 0x17386e : p[1] > -0.004 - (p[2] + 0.1) * 0.05 ? 0xe0e2e2 : 0xe9eaea,
+    hull: p => p[1] > 0.062 && p[2] > -0.09 && p[2] < 0.21 ? glass(0x101417) : p[1] > 0.012 - (p[2] + 0.1) * 0.05 ? 0x17386e : p[1] > -0.004 - (p[2] + 0.1) * 0.05 ? 0xe0e2e2 : 0xe9eaea,
     wing: (u, top, f) => top ? ((f + u * 1.6) % 0.62 < 0.2 && u > 0.3 ? 0xe0e2e2 : u > 0.24 ? 0x17386e : 0xe9eaea) : (Math.floor(u * 5) % 2 ? 0xb3261e : 0xe9eaea),
     tail: (u, top, f) => top ? (u > 0.5 ? 0xe0e2e2 : 0x17386e) : 0xb3261e, fin: (u) => u > 0.62 ? 0xe0e2e2 : 0x17386e,
   },
@@ -310,7 +343,7 @@ Object.assign(LOOKS, {
   glider: {
     reg: ['D-4127', 0x24415f], regAt: [0.16, 0.44], thick: 0.12, wheels: [0.03, 0.02, 0.018], sunk: true, spinner: 0,
     sections: [[-0.47, 0.006, 0.0, -0.012, 2], [-0.44, 0.026, 0.018, -0.032, 2], [-0.34, 0.044, 0.042, -0.05, 2.1], [-0.2, 0.05, 0.062, -0.056, 2.2], [-0.05, 0.046, 0.06, -0.052, 2.3], [0.12, 0.03, 0.046, -0.026, 2.2], [0.35, 0.017, 0.026, -0.01, 2], [1.02, 0.01, 0.015, -0.008, 2]],
-    hull: p => p[1] > 0.012 + Math.max(0, p[2] + 0.2) * 0.25 && p[2] > -0.42 && p[2] < -0.1 ? (Math.abs(p[2] + 0.24) < 0.003 ? 0xeeeeea : 0x121a20) : p[2] < -0.445 ? 0xb3261e : 0xf0f0ec,
+    hull: p => p[1] > 0.012 + Math.max(0, p[2] + 0.2) * 0.25 && p[2] > -0.42 && p[2] < -0.1 ? (Math.abs(p[2] + 0.24) < 0.003 ? 0xeeeeea : glass(0x121a20)) : p[2] < -0.445 ? 0xb3261e : 0xf0f0ec,
     wing: (u, top) => u > 0.93 ? 0xb3261e : 0xf0f0ec, tail: u => u > 0.82 ? 0xb3261e : 0xf0f0ec, fin: u => u > 0.45 && u < 0.7 ? 0x24415f : 0xf0f0ec,
   },
   bipe: {
@@ -323,7 +356,7 @@ Object.assign(LOOKS, {
   jet: {
     jet: true, retract: 'in', thick: 0.09, wheels: [0.032, 0.026, 0.02], spinner: 0, trunk: 0xb4babe,
     sections: [[-0.69, 0.004, 0.006, -0.004, 2], [-0.62, 0.024, 0.024, -0.026, 2], [-0.5, 0.042, 0.046, -0.046, 2.1], [-0.4, 0.05, 0.092, -0.056, 2.1], [-0.27, 0.054, 0.112, -0.062, 2.1], [-0.12, 0.058, 0.08, -0.064, 2.3], [0.1, 0.06, 0.068, -0.062, 2.4], [0.4, 0.052, 0.062, -0.042, 2.2], [0.66, 0.042, 0.054, -0.03, 2]],
-    hull: p => p[1] > 0.05 + (p[2] > -0.27 ? 0 : (p[2] + 0.27) * 0.1) && p[2] > -0.47 && p[2] < -0.13 ? 0x11171b : p[2] < -0.6 ? 0x2a3036 : p[1] < -0.02 ? 0x8d959a : Math.abs(p[2] + 0.54) < 0.012 ? 0xc4481c : 0xb4babe,
+    hull: p => p[1] > 0.05 + (p[2] > -0.27 ? 0 : (p[2] + 0.27) * 0.1) && p[2] > -0.47 && p[2] < -0.13 ? glass(0x11171b) : p[2] < -0.6 ? 0x2a3036 : p[1] < -0.02 ? 0x8d959a : Math.abs(p[2] + 0.54) < 0.012 ? 0xc4481c : 0xb4babe,
     wing: (u, top, f) => u > 0.9 ? 0xc4481c : top ? (f < 0.05 ? 0x8d959a : 0xb4babe) : (u > 0.55 && u < 0.72 ? 0x1b1e21 : 0x8d959a),
     tail: u => u > 0.84 ? 0xc4481c : 0xb4babe, fin: u => u > 0.72 && u < 0.88 ? 0xc4481c : 0xb4babe,
   },
@@ -334,7 +367,7 @@ Object.assign(LOOKS, MIL_LOOKS, SCALE);
 const blur = () => new THREE.MeshBasicMaterial({ color: 0x33373a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
 function transport(spec) { // UH-1: wide cabin, doors, thin boom, two broad blades and a stabiliser bar
   const root = new THREE.Group(), R = spec.rotor, parts = {}, green = solid(huey.green, 0.6), dark = solid(huey.dark, 0.6), pod = new THREE.Group(), tail = new THREE.Group();
-  pod.add(body(huey.cabin, huey.hull, 9, 40, 1024), body(huey.roof, ([x, y, z]) => z < -0.1 ? 0x101312 : Math.abs(z - 0.03) < 0.03 && y < 0.115 && y > 0.09 ? 0x1b1f1c : huey.green));
+  pod.add(body(huey.cabin, skin(spec.id, huey.hull), 9, 40, 1024), body(huey.roof, ([x, y, z]) => z < -0.1 ? 0x101312 : Math.abs(z - 0.03) < 0.03 && y < 0.115 && y > 0.09 ? 0x1b1f1c : huey.green));
   pod.add(rod([0, 0.12, 0], [0, R.y + 0.015, 0], 0.009), rod([0, 0.108, 0.24], [0, 0.113, 0.345], 0.021, solid(0x4c443c, 0.5, 0.7), 0.024)); for (const s of [-1, 1]) pod.add(rod([s * 0.06, 0.087, -0.17], [s * 0.06, 0.112, -0.19], 0.0012, wire)); root.add(pod);
   tail.add(body(huey.boom, huey.tail, 9, 32, 1024));
   const fin = foil({ x0: 0, x1: 0.17, a: 0, b: 1, chord: 0.12, tip: 0.075, span: 0.17, sweep: 0.55, thick: 0.09, hinge: 0.5, color: u => u > 0.8 ? huey.orange : huey.green }); fin.rotation.z = Math.PI / 2; fin.position.set(0, 0.045, 0.73); tail.add(fin);
@@ -353,7 +386,7 @@ function transport(spec) { // UH-1: wide cabin, doors, thin boom, two broad blad
 function helicopter(spec) {
   const root = new THREE.Group(), R = spec.rotor, parts = {}, pod = new THREE.Group();
   pod.add(body([[-0.3, 0.012, -0.012, -0.03, 2], [-0.27, 0.045, 0.026, -0.062, 2], [-0.19, 0.072, 0.082, -0.086, 2.2], [-0.08, 0.078, 0.122, -0.09, 2.3], [0.04, 0.066, 0.122, -0.08, 2.4], [0.14, 0.036, 0.075, -0.035, 2.3], [0.2, 0.018, 0.036, 0.002, 2]],
-    p => p[1] > 0.012 - (p[2] + 0.1) * 0.25 && p[2] < -0.07 ? 0x101417 : p[1] > 0.03 + p[2] * 0.2 ? 0xa81f1a : p[1] > 0.008 + p[2] * 0.2 ? 0xe9eaea : 0x17191c));
+    skin(spec.id, p => p[1] > 0.012 - (p[2] + 0.1) * 0.25 && p[2] < -0.07 ? glass(0x101417) : p[1] > 0.03 + p[2] * 0.2 ? 0xa81f1a : p[1] > 0.008 + p[2] * 0.2 ? 0xe9eaea : 0x17191c)));
   pod.add(rod([0, 0.09, 0], [0, R.y + 0.02, 0], 0.007)); root.add(pod);
   const tail = new THREE.Group(); tail.add(rod([0, 0.02, 0.12], [0, 0.02, 0.62], 0.014, carbon, 0.011));
   const fin = foil({ x0: -0.09, x1: 0.13, a: 0, b: 1, chord: 0.1, tip: 0.06, span: 0.13, thick: 0.06, hinge: 0.4, color: () => 0xa81f1a }); fin.rotation.z = Math.PI / 2; fin.position.set(0.012, 0.02, 0.62); tail.add(fin);
