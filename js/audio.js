@@ -1,8 +1,8 @@
-// Synthesised sound: motor or rotor, wheels, stall buffet and birds. Pitch shifts as the model flies past.
+// Synthesised sound: motor, rotor or rocket, wheels, stall buffet and birds. Pitch shifts as the model flies past.
 import { surfaceAt } from './feedback.js';
 import { profile } from './save.js';
 let rumble, rumbleF, rumbleG;
-let ac = null, master, volume, noiseBuf, motor, buzz, motorF, motorG, soft, whine = false, chop, chopG, chopLfo, chopDepth, birdT = 3, varioT = 0;
+let ac = null, master, volume, noiseBuf, motor, buzz, motorF, motorG, soft, whine = false, chop, chopF, chopG, chopLfo, chopDepth, birdT = 3, varioT = 0;
 
 export function initAudio() {
   if (ac) { if (ac.state === 'suspended') ac.resume(); return; }
@@ -22,9 +22,9 @@ export function initAudio() {
     motor = ac.createOscillator(); buzz = ac.createOscillator(); motor.setPeriodicWave(soft); buzz.setPeriodicWave(soft); whine = false;
     const bg = ac.createGain(); bg.gain.value = 0.5; motor.connect(motorF); buzz.connect(bg); bg.connect(motorF); motor.start(); buzz.start();
     [rumble, rumbleF, rumbleG] = loop('lowpass', 180);
-    let cf; [chop, cf, chopG] = loop('lowpass', 520);
+    [chop, chopF, chopG] = loop('lowpass', 520);
     // the rotor's beat: noise gated once per blade
-    const am = ac.createGain(); am.gain.value = 0.5; cf.disconnect(); cf.connect(am); am.connect(chopG);
+    const am = ac.createGain(); am.gain.value = 0.5; chopF.disconnect(); chopF.connect(am); am.connect(chopG);
     chopLfo = ac.createOscillator(); chopLfo.type = 'sine'; chopDepth = ac.createGain(); chopDepth.gain.value = 0.5; chopLfo.connect(chopDepth); chopDepth.connect(am.gain); chopLfo.start();
   } catch (e) { ac = null; }
 }
@@ -66,12 +66,14 @@ export function updateAudio(dt, c, dist, away, on, site, buffet) {
   // jet: a quiet whine under a broad roar; quadcopter: four small motors that rise with the throttle; propeller: two tones slightly apart
   const f = (jet ? 190 + 750 * r : c.quad ? 170 + 210 * Math.sqrt(Math.max(0, c.coll)) * r : c.heli ? 60 + 330 * r : (c.motor.deep ? 32 + 150 * r : 45 + 270 * r)) * dop;
   set(motor.frequency, f); set(buzz.frequency, f * (jet ? 1.5 : c.quad ? 1.03 : c.heli ? 3.02 : 1.007)); set(motorF.frequency, jet ? 2600 : 250 + 950 * r * (0.5 + near * 0.5));
-  set(motorG.gain, r > 0.02 ? near * r * (jet ? 0.025 : c.quad ? 0.1 - 0.04 * Math.min(1, Math.max(0, c.coll - 1)) : c.heli ? 0.07 : 0.2 + 0.12 * load) : 0);
+  set(motorG.gain, r > 0.02 && !c.rocket ? near * r * (jet ? 0.025 : c.quad ? 0.1 - 0.04 * Math.min(1, Math.max(0, c.coll - 1)) : c.heli ? 0.07 : 0.2 + 0.12 * load) : 0);
   if (c.tow && !c.onGround && on && (varioT -= dt) < 0) { // vario: rising beeps while climbing, a low tone when sinking fast
     const v = c.climb || 0; if (v > 0.15) { const p = 520 + Math.min(v, 4) * 190; tone(p, p * 1.02, 'sine', 0.09, 0.07); varioT = 0.55 - Math.min(v, 4) * 0.1; } else if (v < -1.6) { tone(230, 215, 'sine', 0.3, 0.04); varioT = 0.6; } else varioT = 0.1;
   }
   updateRumble(c, site, near, buffet);
-  set(chopG.gain, chopper ? near * r * r * (0.5 + 0.5 * load) : jet ? near * (0.25 + 1.1 * r * r) : 0); set(chopDepth.gain, jet ? 0 : 0.5); // a jet's roar is steady
+  // rotor beat, jet roar or a deeper rocket roar that eases off with each smaller stage; only the rotor pulses
+  set(chopG.gain, chopper ? near * r * r * (0.5 + 0.5 * load) : jet ? near * (0.25 + 1.1 * r * r) : c.rocket ? near * r * (1.8 + 3.6 * load) : 0);
+  set(chopF.frequency, c.rocket ? 240 : 520); set(chopDepth.gain, jet || c.rocket ? 0 : 0.5);
   set(chopLfo.frequency, c.spec.rotor?.beat ? 2 + c.spec.rotor.beat * r * dop : 6 + 26 * r * dop);
   if ((birdT -= dt) < 0) { birdT = 3 + Math.random() * 9; const b = 2600 + Math.random() * 1500, n = 2 + Math.floor(Math.random() * 4); for (let i = 0; i < n; i++) tone(b * (1 + Math.random() * 0.2), b * (0.8 + Math.random() * 0.4), 'sine', 0.09, 0.018, i * 0.13); }
 }
