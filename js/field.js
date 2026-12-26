@@ -7,7 +7,7 @@ const field = new THREE.Group(), markings = new THREE.Group();
 scene.add(field, markings);
 let current = null;
 export let locationId = 'field';
-export const PILOT = { x: 0, z: 14, eye: 1.7 };
+export const PILOT = { x: 0, y: 0, z: 14, eye: 1.7 };
 export const RUNWAY = { half: 60, width: 9 };
 const HAZE = 0xc3d1da, rng = mulberry32(7), rand = (a, b) => a + rng() * (b - a);
 const SUN = new THREE.Vector3(-0.52, 0.62, 0.5).normalize();
@@ -361,6 +361,15 @@ export function setLocation(id, wind) {
   if (current) current.root.visible = true;
   ({ solids, houses } = current || original);
   wind.deckSpeed = id === 'carrier' ? SHIP_SPEED : 0;
+}
+
+// Where floatplanes start at this location, if it has a lake.
+export const lakeStart = () => current?.lake;
+// You stand beside the runway, or on the shore while flying from the lake.
+export function placePilot(lake) {
+  const [x, z] = lake ? lake.pilot : [0, 14];
+  Object.assign(PILOT, { x, z, y: lake ? heightAt(x, z) : 0 });
+  pilot.position.set(x, PILOT.y, z);
 }
 
 // ---------- windsock ----------

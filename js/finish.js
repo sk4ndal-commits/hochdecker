@@ -26,6 +26,7 @@ export function glaze(material, pixels, width, height) {
 const panels = {
   trainer:    { seams: [-0.205, 0.19] },
   bush:       { seams: [-0.22, 0.28] },
+  beaver:     { seams: [-0.268, 0.29, 0.62] },
   glider:     { seams: [-0.09, 0.26] },
   bipe:       { seams: [-0.18, 0.25] },
   aero:       { seams: [-0.16, 0.26] },

@@ -2,15 +2,16 @@
 
 A small RC model flying simulator in the browser. Plain HTML, ES modules and Three.js; no build step.
 
-Fly 18 RC models at the grass airfield, aboard a moving aircraft carrier, at Kennedy Space Center or in an Alpine valley with lakes, forests and ridge lift. Choose the location in the Fly menu. The browser remembers your selection.
+Fly 19 RC models at the grass airfield, aboard a moving aircraft carrier, at Kennedy Space Center or in an Alpine valley with lakes, forests and ridge lift. Choose the location in the Fly menu. The browser remembers your selection.
 
-- **Sport** — Trainer, bush plane, winch-launched glider, biplane, aerobat, turbine jet, helicopter and quadcopter.
+- **Sport** — Trainer, bush plane, Beaver floatplane, winch-launched glider, biplane, aerobat, turbine jet, helicopter and quadcopter.
 - **Military** — P-51 Mustang, Fieseler Storch, F-16, UH-1 Huey, F-14 Tomcat, A-10 Thunderbolt II and AV-8B Harrier.
 - **NASA** — Space Shuttle Enterprise, Boeing 747 Shuttle Carrier Aircraft and Saturn V.
 
 ## Special controls
 
 - **Aircraft Carrier** — Use full throttle to engage the catapult on powered planes. Land along the centreline from the stern and touch down before the four arresting wires. The pilot moves with the deck, so even calm weather gives a headwind.
+- **Beaver** — An amphibious floatplane. In the Alpine Valley it starts on the lake and you stand on the shore; elsewhere it uses its wheels, which fold into the floats over water. Steer with the rudder, let it rise onto the step, then pull up gently. It can also land on the sea beside the carrier.
 - **Harrier** — Press F before takeoff to point the nozzles down. Hold W to climb, release to hover and hold S to descend. Above 10 m, press F again and add power for forward flight.
 - **Tomcat** — Wing sweep follows airspeed automatically.
 - **Enterprise** — Start on final approach. The landing gear lowers automatically and the drag chute opens on touchdown.
@@ -31,6 +32,7 @@ Then open http://localhost:8000. Controls are listed in the menu. Gamepads and U
 ## Where things are
 - `js/physics.js` flight physics at 240 steps a second, without Three.js
 - `js/models.js` size, weight, power and control throws of every aircraft: tune the feel here
+- `js/floats.js` buoyancy, planing and water drag of the floatplane
 - `js/wind.js` wind, gusts, turbulence and thermals
 - `js/soaring.js` birds, winch and cable
 - `js/build.js` aircraft shapes, `js/military.js` paint and markings of the military models, `js/field.js` the airfield
@@ -43,6 +45,6 @@ Then open http://localhost:8000. Controls are listed in the menu. Gamepads and U
 ## Test
     npm test
 
-Flies every model in Node: level flight, glide, stall, take-off, gusts, hover landing, wing sweep, vertical flight, staging, drag chute and deck operations.
+Flies every model in Node: level flight, glide, stall, take-off, gusts, hover landing, wing sweep, vertical flight, staging, drag chute, deck operations and water handling.
 
 Uses [Three.js](https://threejs.org) r128 (MIT) and the [Barlow](https://github.com/jpt/barlow) typeface (SIL Open Font License, see `vendor/fonts/OFL.txt`), both in `vendor/`, so it runs offline.

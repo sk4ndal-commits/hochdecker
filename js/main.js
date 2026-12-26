@@ -7,13 +7,14 @@ import { Craft, STEP } from './physics.js';
 import { buffetLevel, landingReport } from './feedback.js';
 import { clearEffects, touchdown, splash, updateEffects } from './effects.js';
 import { buildCraft, animate } from './build.js';
-import { PILOT, heightAt, hitsSolid, pilot, tufts, setLocation, locationId, updateField, aimSun } from './field.js';
+import { PILOT, heightAt, hitsSolid, pilot, tufts, setLocation, locationId, lakeStart, placePilot, updateField, aimSun } from './field.js';
 import { initViews, placeView, freshView, VIEWS } from './views.js';
 import { updateMarker } from './marker.js';
 import { updateSoaring, resetSoaring } from './soaring.js';
 import { initInput, readInput, resetSticks, centreThrottle, toggleFlap, drawTouch, status, startWizard, stopWizard, clearPad } from './input.js';
 import { initAudio, updateAudio, applyVolume, sfx } from './audio.js';
 import { AutoScale } from './quality.js';
+import { SHIP_SPEED } from './deck.js';
 import { updateHud, paintMap, banner, clearBanner, hint, clearTrail } from './hud.js';
 
 const V3 = THREE.Vector3, pos = new V3(), quat = new THREE.Quaternion(), prev = { p: [0, 0, 0], q: [0, 0, 0, 1] };
@@ -42,9 +43,10 @@ function selectModel(id) {
 function createCraft(model) {
   return new Craft(model, { ground: heightAt, wind: G.wind, carrier: locationId === 'carrier', waterLevel: locationId === 'valley' ? -1 : undefined });
 }
+const lake = () => G.model.floats && lakeStart(), home = () => lake() ? 'lake' : 'runway';
 function toRunway() {
   dropMesh(); clearEffects();
-  G.model = modelById(profile.model);
+  G.model = modelById(profile.model); placePilot(lake());
   const c = G.craft = createCraft(G.model);
   mesh = buildCraft(G.model); scene.add(mesh);
   const right = c.carrier || Math.sin(profile.wind.from * Math.PI / 180) >= 0 ? 1 : -1;
@@ -58,6 +60,7 @@ function toRunway() {
     c.p[2] = -wind[2] * 6;
     mesh.userData.up = true; mesh.userData.fold = 1;
   } else if (c.heli) c.reset();
+  else if (lake()) c.reset(lake().x - right * lake().run, lake().z, heading);
   else c.reset(-right * (c.carrier ? 54 : G.model.start || 22), 0, heading);
   c.beginner = profile.settings.beginner; resetSticks(); clearTrail(); clearBanner(); resetSoaring(c); c.climb = 0;
   Object.assign(prev, { p: c.p.slice(), q: c.q.slice() }); acc = 0; crashT = 0; flown = 0; airborne = false; landing = null; tipT = 0; freshView();
@@ -111,7 +114,7 @@ function updateDetached(dt) {
 }
 
 function crash() {
-  const c = G.craft; crashT = 3.2; sfx.crash(camera.position.distanceTo(pos)); banner('Crashed', 'Back to the runway in a moment');
+  const c = G.craft; crashT = 3.2; sfx.crash(camera.position.distanceTo(pos)); banner('Crashed', `Back to the ${home()} in a moment`);
   mesh.position.set(...c.p); mesh.quaternion.set(...c.q); mesh.updateMatrixWorld(true);
   mesh.traverse(o => { if (o.isSprite) o.visible = false; });
   for (const o of [...mesh.children]) {
@@ -146,7 +149,7 @@ function fly(dt) {
     if (!was && c.onGround && airborne) {
       // Keep the first contact through any small bounces during rollout.
       landing ??= landingReport(Math.hypot(vx, vz), c.touch);
-      if (c.touch > 0.25) sfx.touch(c.touch);
+      if (c.touch > 0.25) (c.afloat ? sfx.water : sfx.touch)(c.touch);
       touchdown(c, locationId);
     }
   }
@@ -155,7 +158,8 @@ function fly(dt) {
     flown += dt;
     if (c.height > 1.5) { airborne = true; landing = null; }
   }
-  const slow = Math.hypot(...c.v) < 0.4;
+  // a floatplane never stops completely: it drifts with the wind, or with the sea past the ship
+  const slow = Math.hypot(c.v[0] + (c.afloat && c.carrier ? SHIP_SPEED : 0), c.v[1], c.v[2]) < (c.afloat ? 1 : 0.4);
   if (landing && c.onGround && slow && c.up()[1] > 0.7) {
     airborne = false; const t = Math.round(flown); flown = 0;
     let extra = ''; if (c.tow) { const old = profile.best[G.model.id] || 0; if (t > old) { profile.best[G.model.id] = t; save(); extra = old ? ', your longest flight' : ''; } else extra = `, your best is ${Math.floor(old / 60)}:${String(old % 60).padStart(2, '0')}`; }
@@ -178,7 +182,7 @@ function advice(c, dist) {
   if (c.spec.payload && c.height >= 15 && !c.cut && c.battery > 0) return key ? 'Level out and press F to release Enterprise' : 'Level out to release Enterprise';
   if (c.catapult === 'ready' && !c.cut) return 'Full throttle for catapult launch';
   if (c.wire) return 'Wire caught';
-  if (tipT > 1) return key ? 'Tipped over. Press R to set it back on the runway.' : 'Tipped over. Reset to set it back on the runway.';
+  if (tipT > 1) return `Tipped over. ${key ? 'Press R' : 'Reset'} to set it back on the ${home()}.`;
   if (c.battery <= 0) return c.heli ? 'Battery empty' : `${c.motor.jet ? 'Fuel' : 'Battery'} empty. Glide it down.`;
   if (c.cut && !c.tow) return key ? 'Motor off. Press M to switch it back on.' : 'Motor off';
   if (c.tow) {
@@ -253,7 +257,7 @@ function refresh() {
   $('o-speed').textContent = `${w.speed} m/s`; $('o-gust').textContent = `${Math.round(w.gust * 100)}%`; $('o-from').textContent = `${FROM[Math.round(w.from / 45) % 8]}`;
   $('s-beginner').checked = s.beginner; $('s-zoom').checked = s.zoom; $('s-line').checked = s.line; $('s-inset').checked = s.inset; $('s-smooth').checked = s.antialias; $('inset').classList.toggle('on', s.inset); $('insetname').textContent = profile.view === 'pilot' ? 'Chase' : 'From the ground'; $('s-up').checked = s.upIsUp; $('k-up').textContent = s.upIsUp ? '↑' : '↓'; $('k-down').textContent = s.upIsUp ? '↓' : '↑'; $('s-expo').value = s.expo; $('s-vol').value = s.vol; $('o-expo').textContent = `${Math.round(s.expo * 100)}%`; $('o-vol').textContent = `${s.vol}%`;
   for (const b of $('modes').children) b.classList.toggle('on', +b.dataset.mode === s.mode);
-  drawDial(); $('go').textContent = G.paused ? 'Keep flying' : 'Fly'; $('restart').hidden = !G.paused; $('title').textContent = G.paused ? 'Paused' : 'Hochdecker'; $('l-bat').textContent = m.motor?.jet || G.craft.rocket ? 'Fuel' : 'Battery'; $('t-flaps').hidden = !(m.payload || m.vectoring || m.throws?.flap || m.throws?.brake); $('t-flaps').textContent = m.payload ? 'Release' : m.vectoring ? (G.craft.hover ? 'Forward' : 'Hover') : m.throws?.brake ? 'Brakes' : 'Flaps';
+  drawDial(); $('go').textContent = G.paused ? 'Keep flying' : 'Fly'; $('restart').hidden = !G.paused; $('restart').textContent = `Restart from ${home()}`; $('title').textContent = G.paused ? 'Paused' : 'Hochdecker'; $('l-bat').textContent = m.motor?.jet || G.craft.rocket ? 'Fuel' : 'Battery'; $('t-flaps').hidden = !(m.payload || m.vectoring || m.throws?.flap || m.throws?.brake); $('t-flaps').textContent = m.payload ? 'Release' : m.vectoring ? (G.craft.hover ? 'Forward' : 'Hover') : m.throws?.brake ? 'Brakes' : 'Flaps';
 }
 // The wind seen from above, pilot at the bottom of the runway: drag the handle to where the wind comes from, further out is stronger.
 function drawDial() {

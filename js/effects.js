@@ -50,9 +50,32 @@ export function clearEffects() {
 }
 
 const p = new THREE.Vector3(), v = new THREE.Vector3(), rand = Math.random;
+// Spray thrown out beside the floats and foam left behind on the water, n of each.
+function spray(c, n, strength) {
+  const { x, y, step } = c.spec.floats, drift = c.carrier ? -SHIP_SPEED : 0;
+  for (let i = 0; i < n; i++) {
+    const side = rand() < 0.5 ? -1 : 1, out = rand() < 0.5 ? -1 : 1, r = rot(c.q, [side * x + out * 0.045, y, step - rand() * 0.2]);
+    const away = rot(c.q, [out, 0, 0]), t = rand() * 0.016;
+    p.set(c.p[0] + r[0] - c.v[0] * t, c.waterLevel + 0.02, c.p[2] + r[2] - c.v[2] * t);
+    v.set(drift, 0, 0); puff(p, v, 0.8 + rand() * 0.9, 0.09, 0.4, 0.42, 0, 0, true);
+    if (strength < 0.15) continue;
+    const speed = strength * (0.4 + rand() * 1.3);
+    v.set(drift + c.v[0] * 0.3 + away[0] * speed, strength * (0.5 + rand() * 1.5), c.v[2] * 0.3 + away[2] * speed);
+    puff(p, v, 2 * v.y / 9.81 + 0.05, 0.025 + rand() * 0.04, 0.12, 0.75, 9.81);
+  }
+}
+let wakeDue = 0;
+function wake(c, dt) {
+  const speed = Math.hypot(c.v[0] + (c.carrier ? SHIP_SPEED : 0), c.v[2]);
+  if (!c.afloat || speed < 0.8) { wakeDue = 0; return; }
+  wakeDue += dt * Math.min(speed, 12) * 13;
+  const n = Math.floor(wakeDue); wakeDue -= n;
+  spray(c, n, smooth(1.5, 9, speed));
+}
 export function touchdown(c, site) {
   if (c.spec.type !== 'plane' || c.time - lastTouch < 0.6 || Math.hypot(c.v[0], c.v[2]) < 3) return;
   lastTouch = c.time;
+  if (c.afloat) { spray(c, 70, 1 + Math.min(1, c.touch * 0.5)); return; }
   const wind = c.wind.at(0);
   for (const wheel of c.spec.wheels) {
     if (wheel[3]) continue;
@@ -108,6 +131,7 @@ export function updateEffects(mesh, c, dt) {
     a.p.addScaledVector(a.v, dt); a.p.y -= a.gravity * dt * dt / 2; a.v.y -= a.gravity * dt;
   }
   if (!c.crashed && c.spec.group === 'mil' && c.motor.jet) vapor(mesh, c, dt);
+  if (!c.crashed && c.spec.floats) wake(c, dt);
   mist.visible = count > 0;
   if (!count) return;
   for (let i = 0; i < count; i++) {

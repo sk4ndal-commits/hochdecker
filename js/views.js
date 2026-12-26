@@ -26,7 +26,7 @@ export function placeView(cam, id, pos, quat, dt, n) {
   let f = 55; cam.up.set(0, 1, 0);
   const watch = tight => { const d = cam.position.distanceTo(pos); return clamp(2 * Math.atan(size * 4.2 / d) * 57.3, tight, 52); };
   if (id === 'pilot') {
-    cam.position.set(PILOT.x, PILOT.eye, PILOT.z); if (m.snap) m.look.copy(pos); else m.look.lerp(pos, 1 - Math.exp(-dt * 14));
+    cam.position.set(PILOT.x, PILOT.y + PILOT.eye, PILOT.z); if (m.snap) m.look.copy(pos); else m.look.lerp(pos, 1 - Math.exp(-dt * 14));
     tmp.copy(m.look); tmp.y += 0.05 * Math.min(cam.position.distanceTo(pos), 20); cam.lookAt(tmp); f = profile.settings.zoom ? watch(13) : 50;
   } else if (id === 'chase' || id === 'high') {
     const high = id === 'high', fw = tmp.set(...c.forward()); want.set(c.v[0], c.v[1] * 0.6, c.v[2]); const sp = want.length(); fw.y *= 0.5;

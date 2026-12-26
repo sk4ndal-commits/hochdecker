@@ -243,3 +243,35 @@ test('Water impacts record the contact point and clear on reset', () => {
   c.launch(-2, 15); c.step({});
   assert.ok(c.crashed); assert.equal(c.waterImpact, null);
 });
+
+// ---------- floatplane ----------
+const lake = (wind = null) => new Craft(modelById('beaver'), { ground: () => -1, waterLevel: -1, wind });
+test('Beaver floats level and stays put in calm air', () => {
+  const c = lake(), start = c.p[1]; assert.ok(c.afloat);
+  fly(c, 5); assert.ok(!c.crashed && c.afloat && speed(c) < 0.02 && Math.abs(c.p[1] - start) < 0.01 && Math.abs(pitch(c)) < 1 && Math.abs(bank(c)) < 1);
+});
+test('Beaver rises onto the step and takes off from water, with beginner mode on or off', () => {
+  for (const beginner of [true, false]) {
+    const c = lake(); c.beginner = beginner; let left = 0, step = 0;
+    fly(c, 6, c => { if (c.afloat) step = Math.max(step, c.height); if (!left && c.height > 1) left = Math.hypot(c.p[0], c.p[2]); return { thr: 1, ele: c.air > 7 && pitch(c) < 12 ? 0.3 : 0 }; });
+    assert.ok(!c.crashed && step > 0.22 && left > 8 && left < 45, `off the water after ${left} m`);
+  }
+});
+test('Beaver lands itself on water and stops', () => {
+  const c = lake(); c.launch(12); fly(c, 30); assert.ok(!c.crashed && c.afloat && speed(c) < 0.2 && c.up()[1] > 0.98);
+});
+test('Beaver: the water rudders steer the same way as the wheels', () => {
+  for (const rud of [-1, 1]) { const c = lake(); fly(c, 1.5, { thr: 0.3, rud }); assert.ok(!c.crashed && c.forward()[0] * rud > 0.2, `${c.forward()[0]}`); }
+});
+test('Beaver rides out strong wind, but a dive into the water is a crash with a splash', () => {
+  const c = lake(new Wind(12, 90, 0.3, rng(8))); fly(c, 30); assert.ok(!c.crashed && c.up()[1] > 0.8);
+  const d = lake(); d.beginner = false; d.launch(15); fly(d, 6, { ele: -1, thr: 1 }); assert.ok(d.crashed && d.waterImpact);
+});
+test('Beaver runs from the lake up the beach on its wheels', () => {
+  const c = new Craft(modelById('beaver'), { ground: (x, z) => Math.max(-1, -1.6 + Math.max(0, -z - 5) * 0.08), waterLevel: -1 }); assert.ok(c.afloat);
+  fly(c, 5, { thr: 0.5 }); assert.ok(!c.crashed && c.onGround && !c.afloat && c.p[1] > -0.7, `at ${c.p}`);
+});
+test('Beaver drifts astern with the sea beside the ship', () => {
+  const c = new Craft(modelById('beaver'), { ground: deckHeight, carrier: true }); c.launch(-5, 10); c.p[2] = -60;
+  fly(c, 25); assert.ok(!c.crashed && c.afloat && Math.abs(c.v[0] + SHIP_SPEED) < 0.4, `${c.v}`);
+});

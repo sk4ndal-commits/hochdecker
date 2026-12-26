@@ -1,7 +1,8 @@
 // Flight physics for planes and the helicopter. Plain numbers and arrays, no Three.js, so Node can test it.
 // Every wing panel, the tailplane and the fin work out their own airflow, so stalls, spins, damping,
 // dihedral and adverse yaw come out of the geometry instead of being scripted.
-import { deckForces, onDeck } from './deck.js';
+import { deckForces, onDeck, SHIP_SPEED } from './deck.js';
+import { floatPoints, floatHeight, waterForce } from './floats.js';
 const RAD = Math.PI / 180, RHO = 1.225, GRAV = 9.81;
 export const STEP = 1 / 240;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -69,6 +70,7 @@ export class Craft {
   #makePoints() {
     const s = this.spec, k = s.mass * GRAV / s.wheels.length / 0.012, c = 0.9 * Math.sqrt(k * s.mass / s.wheels.length);
     for (const w of s.wheels) this.points.push({ r: w.slice(0, 3), wheel: !this.heli, steer: w[3], k, c, hit: this.heli ? 3 : 3.6 });
+    if (s.floats) this.points.push(...floatPoints(s));
     const hard = (r, hit = 2.4) => this.points.push({ r, k: k * 1.5, c, hit, hard: true });
     hard(s.nose, 1.8); hard(s.end); hard([0, s.belly, 0], 3);
     if (this.quad) {
@@ -90,7 +92,7 @@ export class Craft {
     this.v = [0, 0, 0]; this.w = [0, 0, 0];
     this.ctl = { ail: 0, ele: 0, rud: 0, flap: 0 };
     this.thr = 0; this.rpm = 0; this.lift = 0; this.battery = 1; this.cut = false; this.running = false;
-    this.crashed = false; this.onGround = true; this.stall = 0; this.thrust = 0; this.time = 0;
+    this.crashed = false; this.onGround = true; this.afloat = false; this.stall = 0; this.thrust = 0; this.time = 0;
     this.vi = 0; this.omega = 0; this.coll = 0; this.hold = 0; this.air = 0; this.slip = 0; this.spot = null; this.push = [0, 0];
     if (this.rocket) {
       this.q = [0, 0, 0, 1]; this.stage = 0; this.burn = 0;
@@ -105,6 +107,10 @@ export class Craft {
     const low = Math.min(...w.map(r => rot(this.q, r)[1]));
     this.p = [x, this.ground(x, z) - low - 0.011, z];
     this.height = -low - 0.011;
+    if (this.spec.floats && this.ground(x, z) === this.waterLevel) { // moored: floats in the water, wheels up
+      this.q = [0, Math.sin(heading / 2), 0, Math.cos(heading / 2)]; this.afloat = true;
+      this.height = floatHeight(this.spec); this.p[1] = this.waterLevel + this.height;
+    }
     const L = this.carrier && this.spec.winch ? 114 : this.spec.winch?.length; // the winch stands down the runway, straight ahead
     this.tow = L ? { state: 'ready', p: [x - Math.sin(heading) * L, this.ground(x, z) + 0.2, z - Math.cos(heading) * L], pull: 0 } : null;
   }
@@ -393,22 +399,29 @@ export class Craft {
   }
 
   #contacts(W, M, dt) {
-    const s = this.spec; this.onGround = false;
+    const s = this.spec; this.onGround = this.afloat = false;
     for (const pt of this.points) {
       const r = rot(this.q, pt.r), x = this.p[0] + r[0], z = this.p[2] + r[2], ground = this.ground(x, z), depth = ground - (this.p[1] + r[1]);
       if (depth <= 0) { pt.on = false; continue; }
-      // Water and the vertical sides of the hull cannot support a landing.
-      if (ground === this.waterLevel) { this.waterImpact = [x, ground, z]; this.crash(); return; }
+      const wet = ground === this.waterLevel;
+      if (wet && s.floats && pt.wheel) { pt.on = false; continue; } // folded up into the floats
+      // Only floats can land on water: a floatplane may dip a wing tip while drifting, but not at speed.
+      // The vertical sides of the ship's hull cannot support a landing either.
+      if (wet && !pt.float && !(s.floats && Math.hypot(...this.v) < 3.5)) { this.waterImpact = [x, ground, z]; this.crash(); return; }
       if (this.carrier && onDeck(x, z) && depth > 0.3) { this.crash(); return; }
       const vr = rot(this.q, cross(this.w, pt.r)), v = [this.v[0] + vr[0], this.v[1] + vr[1], this.v[2] + vr[2]], speed = Math.hypot(v[0], v[2]);
       if (!pt.on) {
         this.touch = Math.max(0, -v[1]);
-        if (-v[1] > pt.hit || (pt.hard && speed > 9) || (this.heli && pt.hard && pt.hit < 1 && this.omega > 60)) { this.crash(); return; }
+        if (-v[1] > pt.hit || (pt.hard && speed > 9) || (this.heli && pt.hard && pt.hit < 1 && this.omega > 60)) { if (wet) this.waterImpact = [x, ground, z]; this.crash(); return; }
       }
       pt.on = true; if (!pt.hard) this.onGround = true;
-      const N = clamp(pt.k * depth - pt.c * v[1], 0, s.mass * GRAV * 25);
+      let N = clamp(pt.k * depth - pt.c * v[1], 0, s.mass * GRAV * 25);
       let fx, fz;
-      if (pt.wheel) {
+      if (wet) {
+        const f = rot(this.q, [0, 0, -1]), l = Math.hypot(f[0], f[2]) || 1;
+        this.afloat = true; if (this.carrier) v[0] += SHIP_SPEED; // the sea moves astern in the ship's frame
+        [fx, N, fz] = waterForce(pt, depth, v, [f[0] / l, 0, f[2] / l], this.ctl.rud, s.mass);
+      } else if (pt.wheel) {
         // rolls freely along its own direction, grips sideways
         let f = rot(this.q, [0, 0, -1]); const a = pt.steer ? pt.steer * -this.ctl.rud * 0.38 : 0, l = Math.hypot(f[0], f[2]) || 1;
         f = [f[0] / l, 0, f[2] / l]; f = [f[0] * Math.cos(a) + f[2] * Math.sin(a), 0, f[2] * Math.cos(a) - f[0] * Math.sin(a)];

@@ -147,7 +147,7 @@ const legAxis = V(0, 1, 0), legVector = V(0, 0, 0);
 function suspension(wheel, c, point) {
   if (!c.onGround && wheel.hub.position.y === wheel.rest) return;
   let travel = 0;
-  if (c.onGround) {
+  if (c.onGround && !c.afloat) {
     // The contact solver already lets the spring sink into the terrain.
     // Move the wheel back up by that depth, leaving a little tyre squash.
     const r = rot(c.q, point), ground = c.ground(c.p[0] + r[0], c.p[2] + r[2]);
@@ -256,7 +256,9 @@ function plane(spec, look) {
   // undercarriage
   const gear = new THREE.Group(), [r1, r2, rw] = look.wheels;
   parts.legs = [];
+  if (look.floats) pontoons(root, parts, spec, look);
   spec.wheels.forEach(([x, y, z, steer]) => {
+    if (look.floats) { gear.add(wheel(parts, x, y, z, steer ? r2 : r1, rw, !steer)); return; }
     if (look.retract && z < 0.5) { // folds away in flight: main legs inwards into the wing, or backwards into the fuselage
       const r = steer ? r2 : r1, top = steer ? spec.belly + 0.045 : look.retract === 'in' ? w.y : Math.max(w.y, -0.02) - 0.02, leg = new THREE.Group(); leg.position.set(x, top, z);
       const axle = [steer ? 0 : -Math.sign(x) * rw * 0.75, y - top + r, 0];
@@ -324,6 +326,26 @@ function plane(spec, look) {
   root.userData = parts; return cast(root);
 }
 
+// Amphibious floats: a deep forebody up to the step, a shallower afterbody with a water rudder, and the struts that carry them.
+function pontoons(root, parts, spec, look) {
+  const { x: fx, y: keel, step } = spec.floats, frame = solid(look.strutColor, 0.4), deck = keel + 0.084;
+  const paint = p => p[1] > deck - 0.007 ? 0x5c6467 : p[1] < keel + 0.044 ? look.floats : Math.abs(p[1] - keel - 0.049) < 0.005 ? look.line : 0xd3d8d8;
+  parts.waterRudders = [];
+  for (const s of [-1, 1]) {
+    const f = new THREE.Group(); f.position.x = s * fx;
+    f.add(body([[-0.52, 0.008, deck - 0.016, deck - 0.034, 2], [-0.48, 0.027, deck - 0.004, keel + 0.028, 2.2], [-0.36, 0.041, deck, keel + 0.005, 2.6], [-0.15, 0.044, deck, keel, 2.8], [step, 0.044, deck, keel, 2.8]], paint, 5, 24, 256),
+      body([[step - 0.002, 0.043, deck - 0.0005, keel + 0.016, 2.8], [0.25, 0.037, deck - 0.002, keel + 0.024, 2.6], [0.44, 0.022, deck - 0.006, keel + 0.038, 2.4], [0.52, 0.009, deck - 0.01, keel + 0.05, 2.2]], paint, 5, 24, 256));
+    const blade = new THREE.Group(), plate = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.062, 0.034), metal);
+    plate.position.set(0, -0.026, 0.02); blade.add(plate, rod([0, 0.012, 0], [0, -0.05, 0], 0.003, carbon));
+    blade.position.set(0, deck - 0.018, 0.522); f.add(blade); parts.waterRudders.push(blade);
+    for (const z of [-0.32, 0.3]) f.add(rod([0, deck, z], [0, deck + 0.012, z], 0.004, metal)); // mooring cleats
+    root.add(f);
+    const lower = z => [s * (fx - 0.012), deck, z], upper = z => [s * 0.05, spec.belly + 0.012, z];
+    root.add(rod(upper(-0.19), lower(-0.24), 0.006, frame), rod(upper(0.12), lower(0.15), 0.006, frame), rod(upper(0.1), lower(-0.2), 0.0035, frame));
+  }
+  for (const z of [-0.24, 0.15]) root.add(rod([-fx, deck - 0.004, z], [fx, deck - 0.004, z], 0.0055, frame));
+}
+
 function quadcopter(spec) {
   const root = new THREE.Group(), R = spec.rotor, A = R.arm, parts = { props: [] }, frame = new THREE.Group(), pack = new THREE.Group();
   const plate = (w, h, d, y, m = carbon) => { const p = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), m); p.position.y = y; frame.add(p); return p; };
@@ -362,6 +384,18 @@ const LOOKS = {
     hull: p => p[1] > 0.03 && p[1] < 0.112 && p[2] > -0.14 && p[2] < 0.24 && Math.abs(p[2] - 0.02) > 0.008 && p[1] > 0.03 + Math.max(0, p[2] - 0.12) * 0.3 ? glass(0x14191d) : Math.abs(p[1] - (0.004 + Math.max(0, p[2]) * 0.03)) < 0.0085 && p[2] > -0.3 ? 0x17181a : 0xe9ab17,
     wing: (u, top, f) => top ? (Math.abs(f - 0.16) < 0.035 && u > 0.1 ? 0x17181a : 0xe9ab17) : 0xe9ab17,
     tail: () => 0xe9ab17, fin: u => 0xe9ab17,
+  },
+  beaver: {
+    reg: ['C-FBVR', 0x1c2b27], thick: 0.14, lift: 0.004, wheels: [0.03, 0.022, 0.02], spinner: 0xb9bdc0, strut: [-0.07], strutColor: 0xd3d8d8, floats: 0x1e5647, line: 0xe08a2c,
+    sections: [[-0.39, 0.05, 0.05, -0.052, 2], [-0.37, 0.068, 0.068, -0.071, 2], [-0.27, 0.071, 0.073, -0.078, 2.2], [-0.19, 0.067, 0.072, -0.082, 3], [-0.13, 0.067, 0.084, -0.083, 3.6], [-0.06, 0.067, 0.134, -0.083, 4], [0.16, 0.065, 0.134, -0.08, 4], [0.32, 0.052, 0.09, -0.06, 3.3], [0.62, 0.031, 0.068, -0.02, 2.8], [0.98, 0.009, 0.056, 0.012, 2.5]],
+    hull: p => {
+      const [, y, z] = p, line = 0.012 + Math.max(0, z) * 0.04;
+      if (z < -0.386) return 0x0b0c0d; // cowling opening
+      if (y > 0.042 && y < 0.118 && z > -0.135 && z < 0.235 && [-0.055, 0.055, 0.15].every(d => Math.abs(z - d) > 0.007) && y > 0.042 + Math.max(0, z - 0.16) * 0.4) return glass(0x14191d);
+      return Math.abs(y - line) < 0.006 ? 0xe08a2c : y < line ? 0x1e5647 : 0xefe9da;
+    },
+    wing: (u, top) => u > 0.9 ? 0x1e5647 : u > 0.882 ? 0xe08a2c : 0xefe9da,
+    tail: u => u > 0.8 ? 0x1e5647 : 0xefe9da, fin: u => u > 0.62 ? 0x1e5647 : u > 0.55 ? 0xe08a2c : 0xefe9da,
   },
   aero: {
     thick: 0.13, wheels: [0.036, 0.016, 0.022], spinner: 0xe9eaea,
@@ -478,9 +512,15 @@ export function animate(root, c, dt) {
     p.disc.rotation.set(-Math.PI / 2 + c.ctl.ele * 0.06, -c.ctl.ail * 0.06, 0); return;
   }
   const forward = c.forward(), speed = c.v[0] * forward[0] + c.v[2] * forward[2];
+  if (p.waterRudders) { // over water the wheels fold up into the floats
+    const wet = c.ground(c.p[0], c.p[2]) === c.waterLevel;
+    p.fold = Math.max(0, Math.min(1, p.fold === undefined ? Number(wet) : p.fold + (wet ? dt : -dt) / 0.6));
+    for (const blade of p.waterRudders) blade.rotation.y = c.ctl.rud * 0.4;
+  }
   for (const [i, wheel] of p.wheels.entries()) {
     suspension(wheel, c, c.spec.wheels[i]);
-    wheel.rate = c.onGround ? -speed / wheel.radius : wheel.rate * Math.exp(-dt * 2.5);
+    if (p.waterRudders) wheel.hub.position.y += (wheel.rest + 0.052 - wheel.hub.position.y) * p.fold;
+    wheel.rate = c.onGround && !c.afloat ? -speed / wheel.radius : wheel.rate * Math.exp(-dt * 2.5);
     wheel.hub.rotation.x = (wheel.hub.rotation.x + wheel.rate * dt) % (2 * Math.PI);
   }
   if (p.legs.length) { // wheels fold by themselves once it is clear of the ground

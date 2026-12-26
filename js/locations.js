@@ -121,7 +121,7 @@ function water(s, level, ocean) {
   const mat = new THREE.ShaderMaterial({
     uniforms: { t: { value: 0 }, speed: { value: ocean ? SHIP_SPEED : 0 } },
     vertexShader: `varying vec3 p;
-      void main(){p=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
+      void main(){p=(modelMatrix*vec4(position,1.)).xyz;p.xz=clamp(p.xz+cameraPosition.xz,-2300.,2300.);gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
     fragmentShader: `varying vec3 p; uniform float t,speed;
       float hash(vec2 p){
         vec3 a=fract(vec3(p.xyx)*.1031);
@@ -162,8 +162,12 @@ function water(s, level, ocean) {
         gl_FragColor=vec4(mix(c,vec3(.765,.82,.855),smoothstep(90.,1550.,d)),1.);
       }`
   });
-  const sea = s.add(new THREE.PlaneGeometry(4600, 4600), mat, 0, level, 0);
-  sea.rotation.x = -Math.PI / 2;
+  // The mesh follows the camera, with small cells close by. Two huge triangles are too coarse
+  // for the depth buffer: they would hide floats that ride a few centimetres above the water.
+  const plane = new THREE.PlaneGeometry(2, 2, 32, 32), at = plane.attributes.position;
+  for (let i = 0; i < at.count; i++) at.setXY(i, at.getX(i) ** 3 * 4600, at.getY(i) ** 3 * 4600);
+  const sea = s.add(plane, mat, 0, level, 0);
+  sea.rotation.x = -Math.PI / 2; sea.frustumCulled = false;
   s.update = dt => { mat.uniforms.t.value += dt; };
 }
 
@@ -407,6 +411,7 @@ function valley({ terrainMaterial, spruces, shadeMat }) {
     return h > 200 ? [225, 233, 239] : h > 110 ? [118, 122, 120] : [98, 121, 72];
   });
 
+  s.lake = { x: 110, z: -100, run: 72, pilot: [104, -70] }; // take-off lane for floatplanes, close to the near shore
   const surfaceMesh = s.add(grid, terrainMaterial('valley'), 0, 0, 0); surfaceMesh.receiveShadow = true; surfaceMesh.renderOrder = -9;
   water(s, -1, false);
   // Low timber chalets by the access track and on the far bank.
@@ -445,7 +450,8 @@ function valley({ terrainMaterial, spruces, shadeMat }) {
     for (let j = 0; j < 3; j++) {
       const a = x + rand() * 23 - 11.5, b = z + rand() * 16 - 8;
       if (surface(a, b) < 0 || Math.abs(b) < 53 || s.houses.some(([u, v]) => Math.hypot(u - a, v - b) < 11)) continue;
-      spots.push([a, b, 0.78 + rand() * 0.94]);
+      const size = 0.78 + rand() * 0.94;
+      if (Math.abs(a - s.lake.pilot[0]) > 45 || b > s.lake.pilot[1] + 12 || b < s.lake.z) spots.push([a, b, size]); // open view of the lane
     }
   }
   buildingShadows(s, 12, -20, 244, 154);

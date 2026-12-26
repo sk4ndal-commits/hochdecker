@@ -43,6 +43,7 @@ function burst(dur, vol, f, delay = 0) {
 export const sfx = {
   crash: d => { const k = 1 / (1 + d / 25); burst(0.5, 0.9 * k, 2400); burst(0.25, 0.7 * k, 5000, 0.05); tone(170, 50, 'square', 0.2, 0.25 * k); },
   touch: v => burst(0.13, Math.min(0.3, 0.08 + v * 0.1), 500),
+  water: v => burst(0.45, Math.min(0.4, 0.14 + v * 0.12), 1500),
   beep: () => { tone(1250, 1250, 'sine', 0.12, 0.12); tone(1250, 1250, 'sine', 0.12, 0.12, 0.2); },
   gear: (up, distance) => {
     const k = 1 / (1 + distance / 22);
@@ -83,9 +84,10 @@ const rolling = {
   grass:    { hz: 490, gain: 0.21, resonance: 0.4 },
   concrete: { hz: 230, gain: 0.18, resonance: 1.5 },
   deck:     { hz: 340, gain: 0.22, resonance: 4 },
+  water:    { hz: 820, gain: 0.17, resonance: 0.3 },
 };
 function updateRumble(c, site, near, buffet) {
-  const surface = c.onGround && c.spec.type === 'plane' && surfaceAt(site, c.p[0], c.p[2]);
+  const surface = c.onGround && c.spec.type === 'plane' && (c.afloat ? 'water' : surfaceAt(site, c.p[0], c.p[2]));
   const roll = rolling[surface];
   if (!near || (!roll && !buffet)) { set(rumbleG.gain, 0, 0.035); return; }
   if (roll) {
