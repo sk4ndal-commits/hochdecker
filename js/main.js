@@ -330,7 +330,7 @@ function frame(now) {
     updateHud(dt, profile.view === 'above' ? 0 : -Math.atan2(dir.x, -dir.z)); drawTouch();
   } else if (!$('tab-opts').hidden) { const n = status.pad ? `Connected: ${status.pad.replace(/\s*\(.*$/, '')}` : 'Nothing connected yet. Plug it in and move a stick.'; if ($('padname').textContent !== n) $('padname').textContent = n; $('padclear').hidden = !status.custom; }
   const d = camera.position.distanceTo(pos), away = tmp.copy(pos).sub(camera.position).normalize().dot(dir.set(...cc.v));
-  updateAudio(dt, cc, d, ['pilot', 'flyby'].includes(profile.view) ? away : 0, G.wind.speed, G.state === 'fly' && !cc.crashed, locationId, buffet);
+  updateAudio(dt, cc, d, ['pilot', 'flyby'].includes(profile.view) ? away : 0, G.state === 'fly' && !cc.crashed, locationId, buffet);
   draw(dt);
 }
 await document.fonts.load('600 20px Barlow').catch(() => {}); // the wing lettering uses it
