@@ -143,15 +143,35 @@ function plane(spec, look) {
   }
   // tail
   const tail = new THREE.Group(), t = spec.tail, f = spec.fin, tc = Math.sqrt(t.area / t.ar), ts = t.area / tc / 2, fh = Math.sqrt(f.area * f.ar) * 1.05, fc = f.area / fh, base = f.base ?? t.y;
-  const st = { chord: tc * 1.15, tip: tc * 0.85, span: ts, thick: 0.07, hinge: 0.6, color: look.tail, sweep: t.sweep || 0, res: 128 }, stab = new THREE.Group(); stab.position.set(0, t.y, t.z + tc * 0.35 - (t.sweep || 0) * ts * 0.4);
-  parts.elev = new THREE.Group(); parts.elevs = [];
-  for (const s of [-1, 1]) { stab.add(foil({ ...st, x0: 0, x1: s * ts, a: 0, b: 0.595 })); const e = hinged(t.sweep || 0, s); e.add(foil({ ...st, x0: s * 0.02, x1: s * ts, a: 0.6, b: 1 })); parts.elev.add(e); parts.elevs.push(e); if (s > 0) horn(e, 0.03, 0.03 * (t.sweep || 0)); }
-  stab.add(parts.elev);
-  if (!spec.orbiter) tail.add(stab); // the shuttle uses elevons
+  parts.elevs = [];
+  if (spec.variableSweep) {
+    // Tomcat stabilators turn as whole panels on outboard pivots. The engine
+    // fairings reach x = ±0.202 m, including the flared nozzle rims.
+    for (const side of [-1, 1]) {
+      const e = new THREE.Group();
+      e.position.set(side * 0.208, -0.02, t.z);
+      e.add(foil({ x0: 0, x1: side * 0.24, span: 0.24, chord: 0.245, tip: 0.107,
+        sweep: 0.41, thick: 0.068, hinge: 0.48, a: 0, b: 1, color: look.tail }));
+      tail.add(e, rod([side * 0.19, -0.02, t.z], e.position.toArray(), 0.009, metal));
+      parts.elevs.push(e);
+    }
+  } else if (!spec.orbiter) { // the shuttle uses elevons
+    const st = { chord: tc * 1.15, tip: tc * 0.85, span: ts, thick: 0.07, hinge: 0.6, color: look.tail, sweep: t.sweep || 0, res: 128 };
+    const stab = new THREE.Group(); stab.position.set(0, t.y, t.z + tc * 0.35 - (t.sweep || 0) * ts * 0.4);
+    for (const s of [-1, 1]) {
+      stab.add(foil({ ...st, x0: 0, x1: s * ts, a: 0, b: 0.595 }));
+      const e = hinged(t.sweep || 0, s);
+      e.add(foil({ ...st, x0: s * 0.02, x1: s * ts, a: 0.6, b: 1 }));
+      stab.add(e); parts.elevs.push(e);
+      if (s > 0) horn(e, 0.03, 0.03 * (t.sweep || 0));
+    }
+    tail.add(stab);
+  }
   const fs = f.sweep || 0, fin = new THREE.Group(), fo = { chord: fc * 1.3, tip: fc * 0.75, span: fh, thick: 0.07, hinge: 0.55, color: look.fin, sweep: fs, res: 128 }; fin.position.set(0, base, f.z + fc * 0.35 - fs * fh * 0.4); fin.rotation.z = Math.PI / 2;
   fin.add(foil({ ...fo, x0: 0, x1: fh, a: 0, b: 0.545 })); parts.rud = hinged(fs, 1); parts.rud.add(foil({ ...fo, x0: 0.005, x1: fh, a: 0.55, b: 1 })); horn(parts.rud, 0.03, 0.03 * fs, 1); fin.add(parts.rud); tail.add(fin);
   if (look.twin) {
     fin.position.x = look.twin;
+    if (spec.variableSweep) fin.position.z -= 0.125; // attach both fins ahead of the nozzles
     const left = fin.clone(); left.position.x = -look.twin; tail.add(left); parts.rudL = left.children[1];
     if (spec.variableSweep) { fin.rotation.z -= 0.16; left.rotation.z += 0.16; }
   }
@@ -191,6 +211,8 @@ function plane(spec, look) {
   if (look.ventral) for (const s of [-1, 1]) { const g = foil({ x0: 0, x1: 0.075, a: 0, b: 1, chord: 0.12, tip: 0.075, span: 0.075, sweep: 0.3, thick: 0.05, hinge: 0.5, res: 32, color: () => 0x949ca1 }); g.position.set(s * 0.035, -0.045, 0.47); g.rotation.z = s > 0 ? -1.15 : -1.99; root.add(g); }
   if (look.rails) for (const s of [-1, 1]) root.add(rod([s * half, w.y, w.z + 0.19], [s * half, w.y, w.z + 0.4], 0.0055, solid(0x949ca1)));
   if (look.intake) { hull.add(body([[-0.33, 0.044, -0.05, -0.098, 2.8], [-0.2, 0.048, -0.045, -0.104, 2.8], [0.1, 0.05, -0.04, -0.094, 2.6], [0.42, 0.03, -0.035, -0.06, 2.3]], p => p[2] < -0.326 ? 0x07080a : 0x7d868c)); const m = new THREE.Mesh(new THREE.CircleGeometry(1, 28), solid(0x050607, 1)); m.scale.set(0.038, 0.019, 1); m.position.set(0, -0.074, -0.3315); hull.add(m); }
+  // All exhaust faces on one aircraft share the same engine-speed colour.
+  if (look.jet && spec.motor) parts.hot = new THREE.MeshBasicMaterial({ color: 0x120a06 });
   if (SCALE[spec.id]) {
     detailScale(root, parts, spec, { body, rod, solid, metal, carbon });
     if (spec.payload) {
@@ -203,7 +225,7 @@ function plane(spec, look) {
     const [ny, nz, nr] = look.nozzle || [0.012, 0.69, 0.04];
     if (!look.intake) for (const s of [-1, 1]) { const i = body([[-0.2, 0.03, 0.036, -0.04, 3.4], [-0.1, 0.032, 0.038, -0.042, 3.2], [0.12, 0.026, 0.03, -0.036, 2.8], [0.36, 0.006, 0.012, -0.014, 2.4]], p => p[2] < -0.197 ? 0x07080a : look.trunk); i.position.set(s * 0.056, 0, -0.01); i.rotation.y = -s * 0.05; hull.add(i); const m = new THREE.Mesh(new THREE.PlaneGeometry(0.05, 0.062), solid(0x050607, 1)); m.position.set(s * 0.066, -0.002, -0.2125); hull.add(m); }
     const n = new THREE.Mesh(new THREE.CylinderGeometry(nr, nr * 0.85, 0.07, 28, 1, true), solid(0x4c4743, 0.4, 0.85)); n.rotation.x = -Math.PI / 2; n.position.set(0, ny, nz); hull.add(n);
-    const hot = new THREE.Mesh(new THREE.CircleGeometry(nr * 0.9, 28), new THREE.MeshBasicMaterial({ color: 0x120a06 })); hot.position.set(0, ny, nz - 0.01); hull.add(hot); parts.hot = hot;
+    const hot = new THREE.Mesh(new THREE.CircleGeometry(nr * 0.9, 28), parts.hot); hot.position.set(0, ny, nz - 0.01); hull.add(hot);
   }
   root.userData = parts; return cast(root);
 }
@@ -361,7 +383,7 @@ export function animate(root, c, dt) {
   }
   if (p.flapL) { turn(p.flapL, fl); turn(p.flapR, fl); }
   if (p.brakeL) p.brakeL.children[0].position.y = p.brakeR.children[0].position.y = -0.02 + c.ctl.flap * 0.032;
-  if (p.hot) p.hot.material.color.setRGB(0.05 + c.rpm * 0.55, 0.03 + c.rpm * 0.12, 0.02);
+  if (p.hot) p.hot.color.setRGB(0.05 + c.rpm * 0.55, 0.03 + c.rpm * 0.12, 0.02);
   if (!p.spin) return;
   p.spin.rotation.z -= Math.min(c.rpm * 60, 26) * dt; p.disc.material.opacity = Math.min(0.24, c.rpm * 0.45);
 }

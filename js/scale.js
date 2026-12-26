@@ -84,13 +84,21 @@ function label(root, text, x, y, z, width) {
 // Nacelles, pods, vectoring nozzles, markings and the shuttle attachment points.
 export function detailScale(root, parts, spec, { body, rod, solid, metal, carbon }) {
   const skin = solid(grey), tile = solid(black);
-  const nacelle = (x, y, front, back, r, color = skin) => {
+  // Recess the hot face inside a thin metal lip, including on rotating outlets.
+  const exhaust = (parent, x, y, z, r) => {
+    const lip = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 1.04, r * 0.24, 32, 1, true), metal);
+    lip.rotation.x = Math.PI / 2; lip.position.set(x, y, z + r * 0.12);
+    const face = new THREE.Mesh(new THREE.CircleGeometry(r * 0.91, 32), parts.hot);
+    face.position.set(x, y, z + 0.001); parent.add(lip, face);
+  };
+  const nacelle = (x, y, front, back, r, color = skin, powered = true) => {
     const mid = front + (back - front) * 0.69;
     root.add(rod([x, y, front], [x, y, mid], r, color, r * 1.05),
       rod([x, y, mid], [x, y, back], r * 1.05, metal, r * 0.78),
       rod([x, y, front - 0.002], [x, y, front], r * 0.88, tile),
       rod([x, y, front - 0.015], [x, y, front - 0.003], 0.001, metal, r * 0.2),
-      rod([x, y, back], [x, y, back + 0.002], r * 0.68, tile));
+      rod([x, y, back], [x, y, back + 0.002], r * 0.77, tile));
+    if (powered) exhaust(root, x, y, back + 0.002, r * 0.78);
   };
   for (const s of [-1, 1]) {
     if (spec.id === 'tomcat') {
@@ -102,14 +110,16 @@ export function detailScale(root, parts, spec, { body, rod, solid, metal, carbon
     if (spec.id === 'a10') {
       nacelle(s * 0.15, 0.108, 0.16, 0.49, 0.084);
       root.add(rod([0, 0.02, 0.33], [s * 0.15, 0.108, 0.33], 0.041, skin));
-      nacelle(s * 0.26, -0.058, -0.117, 0.14, 0.042);
+      nacelle(s * 0.26, -0.058, -0.117, 0.14, 0.042, skin, false);
     }
     if (spec.vectoring) {
-      nacelle(s * 0.073, 0.01, -0.305, -0.12, 0.057);
+      nacelle(s * 0.073, 0.01, -0.305, -0.12, 0.057, skin, false);
       parts.nozzles ??= [];
       for (const z of [-0.095, 0.132]) {
-        const joint = new THREE.Group(); joint.position.set(s * (z < 0 ? 0.1 : 0.08), -0.033, z);
-        joint.add(rod([0, 0, 0], [0, 0, 0.075], 0.036, metal, 0.029), rod([0, 0, 0.075], [0, 0, 0.077], 0.026, carbon));
+        const joint = new THREE.Group(); joint.position.set(s * (z < 0 ? 0.129 : 0.096), -0.033, z);
+        root.add(rod([s * 0.062, -0.033, z], joint.position.toArray(), 0.036, skin));
+        joint.add(rod([0, 0, 0], [0, 0, 0.075], 0.036, metal, 0.029));
+        exhaust(joint, 0, 0, 0.075, 0.029);
         root.add(joint); parts.nozzles.push(joint);
       }
     }

@@ -113,7 +113,15 @@ export function groundColor(x, z) {
     c.copy(meadow).lerp(wood, woodAt(x, z)); col.set([c.r, c.g, c.b], i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3)); geo.computeVertexNormals();
+  const mat = terrainMaterial('field');
+  const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; m.renderOrder = -9; field.add(m);
+}
+
+// All grass sites use the same near and distant texture scales, with local
+// vegetation, exposed rock, snow and runway wear layered over them.
+function terrainMaterial(kind) {
   const vec = c => `vec3(${hue(c).toArray().map(v => v.toFixed(4))})`, mat = new THREE.MeshLambertMaterial({ map: grass, vertexColors: true });
+  mat.defines = { [kind.toUpperCase()]: 1 };
   mat.onBeforeCompile = s => {
     s.vertexShader = s.vertexShader.replace('void main() {', 'varying vec3 vW;\nvoid main() { vW = position;');
     s.fragmentShader = s.fragmentShader.replace('void main() {', `varying vec3 vW;
@@ -132,8 +140,10 @@ export function groundColor(x, z) {
       float worn = smoothstep(0.35, 0.8, m2) * smoothstep(2.4, 0.4, abs(w.y)) * smoothstep(38.0, 16.0, abs(w.x)) * 0.35;
       lawn = mix(lawn, vec3(0.165, 0.142, 0.080), worn);
       float path = smoothstep(1.5, 1.0, abs(w.y - 14.6) + (m3 - 0.5) * 0.7) * smoothstep(12.5, 11.0, abs(w.x));
+      vec3 land = vColor;
+      #ifdef FIELD
       // fields with their own crop, rows and grassy borders
-      vec3 land = vColor; vec2 fp = vec2((w.x * 0.92 + w.y * 0.38) / 130.0, (w.y * 0.92 - w.x * 0.38) / 84.0), id = floor(fp), fr = fract(fp);
+      vec2 fp = vec2((w.x * 0.92 + w.y * 0.38) / 130.0, (w.y * 0.92 - w.x * 0.38) / 84.0), id = floor(fp), fr = fract(fp);
       float crop = mod(id.x * 7.0 + id.y * 3.0 + mod(id.x * id.y, 4.0), 6.0), out1 = smoothstep(178.0, 181.0, length(w) + (m3 - 0.5) * 3.0);
       vec3 cc = crop < 0.5 ? ${vec(CROPS[0])} : crop < 1.5 ? ${vec(CROPS[1])} : crop < 2.5 ? ${vec(CROPS[2])} : crop < 3.5 ? ${vec(CROPS[3])} : crop < 4.5 ? ${vec(CROPS[4])} : ${vec(CROPS[5])};
       float edge = min(min(fr.x, 1.0 - fr.x) * 130.0, min(fr.y, 1.0 - fr.y) * 84.0) + (m3 - 0.5) * 1.4, along = mod(crop, 2.0) < 0.5 ? fr.y * 84.0 : fr.x * 130.0;
@@ -145,12 +155,32 @@ export function groundColor(x, z) {
       float rut = smoothstep(1.75, 1.35, lane) * mix(1.0, smoothstep(0.12, 0.5, lane), 0.55);
       land = mix(land, vec3(0.30, 0.265, 0.195), rut * 0.85);
       land *= 1.0 - 0.16 * smoothstep(0.45, 0.75, n2(w * 0.018 + 4.0)) * (1.0 - out1); // damp patches in the meadow
+      #elif defined(VALLEY)
+      float gravel = n2(w*.44 + vW.y*.4)*.36 + m1*.64;
+      float facets = n2(w*.071+vW.y*.085)*.6 + n2(w*.35)*.25 + m3*.15;
+      float ledge = .5+.5*sin(vW.y*.8+w.x*.18+w.y*.13+facets*9.);
+      vec3 rock = mix(vec3(.065,.067,.07), vec3(.32,.3,.26), facets*.86+ledge*.14);
+      float cliff = 1.-smoothstep(.42,.82,abs(normalize(cross(dFdx(vW),dFdy(vW))).y));
+      land = mix(land, rock, smoothstep(18.,115.,vW.y+facets*40.) * (.35+.65*cliff));
+      land = mix(land, vec3(.78,.83,.88), smoothstep(183.,218.,vW.y+(facets-.5)*95.-cliff*86.));
+      land = mix(land, vec3(.24,.21,.15)*(.56+gravel), 1.-smoothstep(-.92,-.28,vW.y+.15*m3));
+      float track = abs(w.y - (36.+3.*sin(w.x*.055))) + .35*(m3-.5);
+      land = mix(land,vec3(.21,.17,.118), (1.-smoothstep(1.25,1.75,track))*(1.-smoothstep(135.,175.,abs(w.x)))*(.4+.56*smoothstep(.18,.75,track)));
+      land *= .73+.34*n2(w*.014)+.13*m1;
+      #elif defined(KENNEDY)
+      mown = 0.; path = 0.;
+      float verge = 1.-smoothstep(9.,19.,abs(w.y)+m1*2.);
+      land = mix(land, vec3(.135,.138,.059), (1.-verge)*smoothstep(.34,.72,n2(w*.016)+m1*.16));
+      land *= .78 + .19*m1 + .21*m2 + .12*verge*stripe;
+      land = mix(land,vec3(.22,.193,.151), (1.-smoothstep(8.,8.68,abs(w.y)+.4*m3))*(1.-smoothstep(100.,101.,abs(w.x))));
+      #endif
       vec3 base = mix(land * tone, lawn, mown);
       base = mix(base, vec3(0.205, 0.180, 0.132), path * 0.8);
       diffuseColor.rgb = base * mix(det, mix(vec3(1.0), det, 0.55), mown);`)
       .replace('#include <color_fragment>', '');
   };
-  const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; m.renderOrder = -9; field.add(m);
+  mat.extensions = { derivatives: true };
+  return mat;
 }
 {
   // painted edge markers and a helicopter spot
@@ -208,7 +238,7 @@ export const pilot = new THREE.Group();
 }
 
 // ---------- trees ----------
-const vegetation = { grass };
+const vegetation = { terrainMaterial, shadeMat };
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 {
   const spots = [];
@@ -246,6 +276,7 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
   const foliage = map => { const m = new THREE.MeshLambertMaterial({ map, vertexColors: true, alphaTest: 0.32, side: THREE.DoubleSide }); m.onBeforeCompile = s => { s.fragmentShader = s.fragmentShader.replace(/gl_FrontFacing/g, 'true'); }; return m; };
   const kinds = [{ geo: crown, mat: foliage(leaves), h: 7.4, r: 2.6, hue: [0x747d4c, 0x7f8553, 0x667247, 0x8a8a58] }, { geo: spruce, mat: foliage(needles), h: 9.2, r: 1.9, hue: [0x58664f, 0x616d56, 0x4f5d49] }];
   const trunk = new THREE.CylinderGeometry(0.11, 0.24, 4.2, 8); trunk.translate(0, 2.1, 0);
+  vegetation.broadleaf = (site, spots) => plantTrees(site.root, site.ground, site.solids, spots, [kinds[0]], trunk);
   vegetation.spruces = (site, spots) => plantTrees(site.root, site.ground, site.solids, spots, [kinds[1]], trunk);
   plantTrees(field, heightAt, solids, spots, kinds, trunk);
 }
