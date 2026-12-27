@@ -10,7 +10,6 @@ export class AutoScale {
     this.reset();
   }
   get ratio() { return this.ratios[this.level]; }
-  get share() { return this.ratio / this.ratios[0]; }
   reset() { this.level = 0; this.full = 0; this.off = false; this.wait = 8; this.trying = false; this.settle(); }
   // Start measuring afresh, skipping the first moments while shaders and textures load.
   settle(skip = 1) { this.skip = skip; this.sum = 0; this.n = 0; this.slow = 0; this.calm = 0; }
@@ -43,13 +42,13 @@ export class AutoScale {
 // Averages the frame rate, so the number on screen stays readable.
 export class FrameRate {
   constructor(span = 0.5) { this.span = span; this.time = this.n = 0; }
-  // { fps, ms } once per span, otherwise null
+  // frames per second once per span, otherwise null
   frame(dt) {
     if (!(dt > 0) || dt > 1) { this.time = this.n = 0; return null; } // the tab was hidden
     this.time += dt; this.n++;
     if (this.time < this.span) return null;
-    const mean = this.time / this.n; this.time = this.n = 0;
-    return { fps: Math.round(1 / mean), ms: Math.round(mean * 1000) };
+    const fps = Math.round(this.n / this.time); this.time = this.n = 0;
+    return fps;
   }
 }
 

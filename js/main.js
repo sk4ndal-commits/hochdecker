@@ -339,7 +339,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   if (G.state === 'fly' && scaler.frame((now - last) / 1000)) renderer.setPixelRatio(scaler.ratio);
   const speed = rate.frame((now - last) / 1000);
-  if (speed && profile.settings.fps) $('fps').textContent = `${speed.fps} fps · ${speed.ms} ms · ${Math.round(scaler.share * 100)}%`;
+  if (speed && profile.settings.fps) $('fps').textContent = `${speed} fps`;
   paintMap(3);
   const dt = Math.min((now - last) / 1000 || 0, 0.1); last = now; const c = G.craft;
   if (G.state === 'fly') fly(dt); else { readInput(dt); if (G.state === 'menu') for (let t = 0; t < dt; t += 0.02) G.wind.step(0.02); }

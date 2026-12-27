@@ -78,7 +78,6 @@ test('Low graphics may halve the resolution', () => {
   run(high, 12, slow); run(low, 12, slow);
   assert.equal(high.ratio, 0.72);
   assert.equal(low.ratio, 0.5);
-  assert.equal(low.share, 0.5);
 });
 
 test('High graphics keeps its lowest resolution on sharp displays', () => {
@@ -88,7 +87,7 @@ test('High graphics keeps its lowest resolution on sharp displays', () => {
 test('Frame rate is averaged and skips a hidden tab', () => {
   const rate = new FrameRate(), seen = [];
   for (let i = 0; i < 70; i++) { const r = rate.frame(1 / 60); if (r) seen.push(r); }
-  assert.deepEqual(seen, [{ fps: 60, ms: 17 }, { fps: 60, ms: 17 }]);
+  assert.deepEqual(seen, [60, 60]);
   assert.equal(rate.frame(5), null);
   assert.equal(rate.n, 0);
 });
