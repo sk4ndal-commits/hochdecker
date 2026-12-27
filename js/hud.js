@@ -32,9 +32,11 @@ export function updateHud(dt, viewYaw) {
   const v1 = c.climb || 0, flying = !c.onGround && c.height > 1, dx = PILOT.x - c.p[0], dz = PILOT.z - c.p[2], slowNow = flying && !c.hover && c.slowest && c.air < c.slowest * 1.12, sinking = flying && v1 < -2.5 && c.height / -v1 < 3;
   text('h-climb', (v1 > 0.05 ? '+' : '') + v1.toFixed(1)); text('h-dist', String(Math.round(Math.hypot(dx, dz)))); $('h-home').style.transform = `rotate(${Math.atan2(dx, -dz) + viewYaw}rad)`;
   $('c-speed').classList.toggle('warn', !!slowNow); text('l-speed', slowNow ? 'Too slow' : 'Airspeed'); $('c-climb').classList.toggle('warn', sinking); text('l-climb', sinking ? 'Sinking fast' : 'Climb');
-  if (!document.body.classList.contains('touch')) { drawTape(c, v1); drawHorizon(c); }
+  const minimal = profile.settings.minimal, touch = document.body.classList.contains('touch');
+  if (!minimal && !touch) { drawTape(c, v1); drawHorizon(c); }
   if (c.tow || c.spec.orbiter) { const t = Math.floor(G.flown || 0); text('h-time', `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`); }
-  drawMap(c); if (!document.body.classList.contains('touch')) drawTx(s);
+  if (minimal) return;
+  drawMap(c); if (!touch) drawTx(s);
 }
 // Height scale: the ground, trees and clubhouse drawn to size, the model as a pointer, and where it will be in three seconds.
 let top = 30;
@@ -63,6 +65,7 @@ function drawHorizon(c) {
 // It takes a third of a second in total, so every frame paints a few rows until it is done.
 const LAND = 1300, PX = 1040, ROWS = 8; let land = null, mapped, row = 0;
 export function paintMap(ms) {
+  if (profile.settings.minimal) return;
   if (mapped !== locationId) {
     mapped = locationId; row = 0;
     if (!land) { land = document.createElement('canvas'); land.width = land.height = PX; }

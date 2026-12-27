@@ -35,6 +35,8 @@ button:hover{border-color:var(--ink)}
 #insetname{position:absolute;left:8px;bottom:5px;font-size:14px;text-shadow:0 1px 3px #000}
 .cell.warn label,.cell.warn b{color:#ffb38f}
 #h-home{width:18px;height:18px;fill:none;stroke:#fff;stroke-width:2;margin-left:10px;vertical-align:-1px}
+#fps{position:absolute;left:16px;top:16px;background:var(--glass);padding:3px 9px;font-size:14px}
+#hud.minimal #panel,#hud.minimal #tape,#hud.minimal #c-dist,#hud.minimal #c-wind,#hud.minimal #c-time,#hud.minimal .note{display:none}
 #banner{position:absolute;top:16%;left:0;right:0;text-align:center;font-weight:500;font-size:30px;line-height:1.2;text-shadow:0 1px 6px rgba(12,20,26,.65);opacity:0;transition:opacity .25s;padding:0 20px}
 #banner small{display:block;white-space:pre-line;font-weight:400;font-size:17px;line-height:1.5}
 #banner.on{opacity:1}
@@ -47,6 +49,7 @@ button:hover{border-color:var(--ink)}
 body.touch #touch.on{display:block}
 body.touch #tx,body.touch #tape,body.touch #horizon,body.touch #c-dist{display:none}
 body.touch #panel{right:auto;left:12px;top:62px;bottom:auto}
+body.touch #fps{left:12px;top:176px}
 body.touch #inset{top:112px;right:12px}
 .stick{position:fixed;bottom:max(18px,env(safe-area-inset-bottom));width:150px;height:150px;border-radius:4px;background:rgba(16,20,23,.45);border:1px solid rgba(255,255,255,.4);display:grid;place-items:center;touch-action:none}
 #stickL{left:max(18px,env(safe-area-inset-left))}#stickR{right:max(18px,env(safe-area-inset-right))}
@@ -96,6 +99,7 @@ p{margin:10px 0 0;color:var(--soft);max-width:60ch}
 #windset{display:grid;grid-template-columns:124px 1fr;gap:22px;align-items:center;margin-top:14px}
 #dial{width:124px;height:124px;cursor:grab;touch-action:none}
 .sliders{display:grid;gap:5px}
+#graphics+p{margin:8px 0 14px;font-size:14px}
 #modes+.sliders{margin-top:16px}
 .sliders label{display:grid;grid-template-columns:1fr auto;font-size:14px;color:var(--soft)}
 .sliders output{color:var(--ink)}

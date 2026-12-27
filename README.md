@@ -24,6 +24,9 @@ F also maps to the top face button on a standard gamepad or the labelled action 
 
 ![A Storch over the airfield](thumb.png)
 
+## Older computers
+Under Settings, set Graphics to Low. This removes the grass blades and half the trees, replaces the real shadow with a simple one and lets the resolution drop further when frames are slow. "Frame rate" shows how fast the game runs; "Minimal display" hides everything but the main instruments.
+
 ## Run locally
     python3 -m http.server 8000
 
@@ -38,7 +41,7 @@ Then open http://localhost:8000. Controls are listed in the menu. Gamepads and U
 - `js/build.js` aircraft shapes, `js/military.js` paint and markings of the military models, `js/field.js` the airfield
 - `js/scale.js` scale aircraft and Saturn V, `js/locations.js` additional scenery, `js/deck.js` carrier deck operations
 - `js/views.js` the seven cameras, `js/marker.js` the height line, `js/hud.js` instruments and map
-- `js/quality.js` automatic resolution and thinned distant terrain
+- `js/quality.js` automatic resolution, frame rate, low graphics and thinned distant terrain
 - `js/keys.js` how a key press becomes a smooth stick movement: tune the keyboard feel here
 - `js/input.js` keyboard, gamepad, transmitter and touch
 

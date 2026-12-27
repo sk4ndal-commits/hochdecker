@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AutoScale, gridIndex } from '../js/quality.js';
+import { AutoScale, FrameRate, gridIndex, setGraphics } from '../js/quality.js';
 
 // Runs the scaler for some seconds on a machine whose frame time depends on the resolution.
 function run(scaler, seconds, cost) {
@@ -71,4 +71,33 @@ test('Thinned terrain has no gaps, overlaps or flipped triangles', () => {
     assert.equal(edges.has(`${b}-${a}`), !border, `edge ${e}`);
   }
   assert.ok(index.length / 3 < 2 * n * n * 0.6);
+});
+
+test('Low graphics may halve the resolution', () => {
+  const slow = r => 0.03 + 0.05 * r * r, high = new AutoScale(1), low = new AutoScale(1, true);
+  run(high, 12, slow); run(low, 12, slow);
+  assert.equal(high.ratio, 0.72);
+  assert.equal(low.ratio, 0.5);
+  assert.equal(low.share, 0.5);
+});
+
+test('High graphics keeps its lowest resolution on sharp displays', () => {
+  assert.deepEqual(new AutoScale(2).ratios, [2, 1.7, 1.44, 1.2]);
+});
+
+test('Frame rate is averaged and skips a hidden tab', () => {
+  const rate = new FrameRate(), seen = [];
+  for (let i = 0; i < 70; i++) { const r = rate.frame(1 / 60); if (r) seen.push(r); }
+  assert.deepEqual(seen, [{ fps: 60, ms: 17 }, { fps: 60, ms: 17 }]);
+  assert.equal(rate.frame(5), null);
+  assert.equal(rate.n, 0);
+});
+
+test('Low graphics and back restores the earlier settings', () => {
+  const s = { low: false, inset: true, antialias: false, vol: 70 };
+  assert.equal(setGraphics(s, false), false);
+  assert.equal(setGraphics(s, true), true);
+  assert.deepEqual([s.low, s.inset, s.antialias], [true, false, false]);
+  assert.equal(setGraphics(s, false), true);
+  assert.deepEqual(s, { low: false, inset: true, antialias: false, vol: 70 });
 });

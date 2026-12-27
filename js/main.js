@@ -1,5 +1,5 @@
 // Flow: menu, flying, crashes, cameras and the frame loop.
-import { G, $, scene, camera, renderer, clamp, lerp, smooth, isTouch, hue } from './core.js';
+import { G, $, scene, camera, renderer, clamp, lerp, smooth, isTouch, hue, low } from './core.js';
 import { profile, save } from './save.js';
 import { MODELS, modelById } from './models.js';
 import { WINDS, Wind } from './wind.js';
@@ -7,13 +7,13 @@ import { Craft, STEP } from './physics.js';
 import { buffetLevel, landingReport } from './feedback.js';
 import { clearEffects, touchdown, splash, updateEffects } from './effects.js';
 import { buildCraft, animate } from './build.js';
-import { PILOT, heightAt, hitsSolid, pilot, tufts, setLocation, locationId, lakeStart, placePilot, updateField, aimSun } from './field.js';
+import { PILOT, heightAt, hitsSolid, pilot, tufts, setLocation, locationId, lakeStart, placePilot, updateField, aimSun, updateBlob } from './field.js';
 import { initViews, placeView, freshView, VIEWS } from './views.js';
 import { updateMarker } from './marker.js';
 import { updateSoaring, resetSoaring } from './soaring.js';
 import { initInput, readInput, resetSticks, centreThrottle, toggleFlap, drawTouch, status, startWizard, stopWizard, clearPad } from './input.js';
 import { initAudio, updateAudio, applyVolume, sfx } from './audio.js';
-import { AutoScale } from './quality.js';
+import { AutoScale, FrameRate, setGraphics } from './quality.js';
 import { SHIP_SPEED } from './deck.js';
 import { updateHud, paintMap, banner, clearBanner, hint, clearTrail } from './hud.js';
 
@@ -255,7 +255,7 @@ function refresh() {
   for (const b of $('winds').children) { const p = WINDS.find(x => x.id === b.dataset.id); b.classList.toggle('on', p.speed === w.speed && (p.gust === w.gust || !p.speed)); }
   $('w-speed').value = w.speed; $('w-gust').value = w.gust; $('w-from').value = w.from; $('w-lift').value = w.lift; $('o-lift').textContent = `${Math.round(w.lift * 100)}%`; for (const [id, on] of [['c-time', m.winch || m.orbiter], ['c-thr', !m.winch && !m.orbiter], ['c-bat', !m.winch && !m.orbiter]]) $(id).hidden = !on;
   $('o-speed').textContent = `${w.speed} m/s`; $('o-gust').textContent = `${Math.round(w.gust * 100)}%`; $('o-from').textContent = `${FROM[Math.round(w.from / 45) % 8]}`;
-  $('s-beginner').checked = s.beginner; $('s-zoom').checked = s.zoom; $('s-line').checked = s.line; $('s-inset').checked = s.inset; $('s-smooth').checked = s.antialias; $('inset').classList.toggle('on', s.inset); $('insetname').textContent = profile.view === 'pilot' ? 'Chase' : 'From the ground'; $('s-up').checked = s.upIsUp; $('k-up').textContent = s.upIsUp ? '↑' : '↓'; $('k-down').textContent = s.upIsUp ? '↓' : '↑'; $('s-expo').value = s.expo; $('s-vol').value = s.vol; $('o-expo').textContent = `${Math.round(s.expo * 100)}%`; $('o-vol').textContent = `${s.vol}%`;
+  $('s-beginner').checked = s.beginner; $('s-zoom').checked = s.zoom; $('s-line').checked = s.line; $('s-inset').checked = s.inset; $('s-smooth').checked = s.antialias; $('s-minimal').checked = s.minimal; $('s-fps').checked = s.fps; $('hud').classList.toggle('minimal', s.minimal); $('fps').hidden = !s.fps; for (const b of $('graphics').children) b.classList.toggle('on', (b.dataset.low === '1') === s.low); $('inset').classList.toggle('on', s.inset); $('insetname').textContent = profile.view === 'pilot' ? 'Chase' : 'From the ground'; $('s-up').checked = s.upIsUp; $('k-up').textContent = s.upIsUp ? '↑' : '↓'; $('k-down').textContent = s.upIsUp ? '↓' : '↑'; $('s-expo').value = s.expo; $('s-vol').value = s.vol; $('o-expo').textContent = `${Math.round(s.expo * 100)}%`; $('o-vol').textContent = `${s.vol}%`;
   for (const b of $('modes').children) b.classList.toggle('on', +b.dataset.mode === s.mode);
   drawDial(); $('go').textContent = G.paused ? 'Keep flying' : 'Fly'; $('restart').hidden = !G.paused; $('restart').textContent = `Restart from ${home()}`; $('title').textContent = G.paused ? 'Paused' : 'Hochdecker'; $('l-bat').textContent = m.motor?.jet || G.craft.rocket ? 'Fuel' : 'Battery'; $('t-flaps').hidden = !(m.payload || m.vectoring || m.throws?.flap || m.throws?.brake); $('t-flaps').textContent = m.payload ? 'Release' : m.vectoring ? (G.craft.hover ? 'Forward' : 'Hover') : m.throws?.brake ? 'Brakes' : 'Flaps';
 }
@@ -297,8 +297,9 @@ function initMenu() {
   $('dial').onpointerdown = e => { $('dial').setPointerCapture(e.pointerId); turnDial(e); }; $('dial').onpointermove = e => { if (e.buttons) turnDial(e); };
   $('dial').onpointerup = () => { if (G.state === 'menu') toRunway(); };
   $('w-from').onchange = () => { if (G.state === 'menu') toRunway(); };
-  $('s-beginner').onchange = e => setBeginner(e.target.checked); $('s-up').onchange = e => { profile.settings.upIsUp = e.target.checked; save(); refresh(); }; for (const k of ['line', 'inset']) $('s-' + k).onchange = e => { profile.settings[k] = e.target.checked; save(); refresh(); }; $('s-smooth').onchange = e => { profile.settings.antialias = e.target.checked; save(); window.location.reload(); }; $('s-zoom').onchange = e => { profile.settings.zoom = e.target.checked; save(); };
+  $('s-beginner').onchange = e => setBeginner(e.target.checked); $('s-up').onchange = e => { profile.settings.upIsUp = e.target.checked; save(); refresh(); }; for (const k of ['line', 'inset', 'minimal', 'fps']) $('s-' + k).onchange = e => { profile.settings[k] = e.target.checked; save(); refresh(); }; $('s-smooth').onchange = e => { profile.settings.antialias = e.target.checked; save(); window.location.reload(); }; $('s-zoom').onchange = e => { profile.settings.zoom = e.target.checked; save(); };
   $('s-expo').oninput = e => { profile.settings.expo = +e.target.value; save(); refresh(); }; $('s-vol').oninput = e => { profile.settings.vol = +e.target.value; applyVolume(); save(); refresh(); };
+  for (const b of $('graphics').children) b.onclick = () => { if (setGraphics(profile.settings, b.dataset.low === '1')) { save(); window.location.reload(); } };
   for (const b of $('modes').children) b.onclick = () => { profile.settings.mode = +b.dataset.mode; save(); refresh(); };
   for (const b of $('tabs').children) b.onclick = () => showTab(b.dataset.tab);
   $('padset').onclick = () => startWizard(s => { $('padsay').textContent = s; }); $('padclear').onclick = () => { clearPad(); $('padsay').textContent = ''; };
@@ -327,14 +328,18 @@ initInput({
 document.addEventListener('visibilitychange', () => { if (document.hidden && G.state === 'fly') pause(); });
 
 // ---------- frame loop ----------
-const scaler = new AutoScale(renderer.getPixelRatio());
+const scaler = new AutoScale(renderer.getPixelRatio(), low), rate = new FrameRate();
 let stale = true; // while paused the picture stays, unless something changes it
 function resize() { stale = true; renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize);
+// how much ground the model covers, for its patch of shade
+const footprint = (c, m) => { const d = c.quad ? 0.7 : c.heli ? m.rotor.r * 1.5 : 0; return d ? [d, d] : c.rocket ? [0.6, 0.6] : [m.wing.span, m.length || m.wing.span * 0.75]; };
 const shake = new THREE.Euler(), qa = new THREE.Quaternion(), dir = new V3();
 function frame(now) {
   requestAnimationFrame(frame);
   if (G.state === 'fly' && scaler.frame((now - last) / 1000)) renderer.setPixelRatio(scaler.ratio);
+  const speed = rate.frame((now - last) / 1000);
+  if (speed && profile.settings.fps) $('fps').textContent = `${speed.fps} fps · ${speed.ms} ms · ${Math.round(scaler.share * 100)}%`;
   paintMap(3);
   const dt = Math.min((now - last) / 1000 || 0, 0.1); last = now; const c = G.craft;
   if (G.state === 'fly') fly(dt); else { readInput(dt); if (G.state === 'menu') for (let t = 0; t < dt; t += 0.02) G.wind.step(0.02); }
@@ -352,6 +357,7 @@ function frame(now) {
     mesh.position.copy(pos); mesh.quaternion.copy(quat);
     if (G.state !== 'pause') animate(mesh, cc, dt);
   }
+  dir.set(0, 0, -1).applyQuaternion(quat); const [wide, long] = footprint(cc, G.model); updateBlob(pos, wide, long, Math.atan2(-dir.x, -dir.z), !cc.crashed);
   updateCamera(dt); aimSun(pos, Math.max(0, pos.y - heightAt(pos.x, pos.z))); if (G.state !== 'pause') { updateField(dt, G.wind); updateSoaring(dt, G.wind, cc, pos, quat); }
   camera.getWorldDirection(dir);
   if (G.state === 'fly') {

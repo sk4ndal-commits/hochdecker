@@ -15,6 +15,7 @@ export function mulberry32(a) {
   };
 }
 
+export const low = profile.settings.low; // low graphics, fixed until the page reloads
 export const canvas = $('c');
 export const renderer = new THREE.WebGLRenderer({ canvas, antialias: profile.settings.antialias, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -23,7 +24,7 @@ renderer.outputEncoding = THREE.sRGBEncoding;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.92;
 export const hue = hex => new THREE.Color(hex).convertSRGBToLinear();
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !low;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 export const scene = new THREE.Scene();
 export const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 4000);

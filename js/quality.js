@@ -1,14 +1,16 @@
 // Keeps the frame rate up: picks the render resolution and thins out distant terrain. No Three.js in here.
-const STEPS = [1, 0.85, 0.72, 0.6], LEAST = 0.7;
+const STEPS = [1, 0.85, 0.72, 0.6, 0.5], LEAST = 0.7;
 const SLOW = 1 / 50, SMOOTH = 1 / 57, SPAN = 0.6; // mean seconds per frame, and how long to average
 
 // Feed it the time of every frame. It lowers the resolution while frames are slow and tries again later with a higher one.
 export class AutoScale {
-  constructor(ratio) {
-    this.ratios = STEPS.map(s => s * ratio).filter((r, i) => !i || r >= LEAST);
+  // Low graphics may go down to half the resolution on any display.
+  constructor(ratio, low = false) {
+    this.ratios = (low ? STEPS : STEPS.slice(0, 4)).map(s => s * ratio).filter((r, i) => !i || low || r >= LEAST);
     this.reset();
   }
   get ratio() { return this.ratios[this.level]; }
+  get share() { return this.ratio / this.ratios[0]; }
   reset() { this.level = 0; this.full = 0; this.off = false; this.wait = 8; this.trying = false; this.settle(); }
   // Start measuring afresh, skipping the first moments while shaders and textures load.
   settle(skip = 1) { this.skip = skip; this.sum = 0; this.n = 0; this.slow = 0; this.calm = 0; }
@@ -36,6 +38,28 @@ export class AutoScale {
     if (this.level === was) return false;
     this.skip = 0.25; this.slow = 0; return true;
   }
+}
+
+// Averages the frame rate, so the number on screen stays readable.
+export class FrameRate {
+  constructor(span = 0.5) { this.span = span; this.time = this.n = 0; }
+  // { fps, ms } once per span, otherwise null
+  frame(dt) {
+    if (!(dt > 0) || dt > 1) { this.time = this.n = 0; return null; } // the tab was hidden
+    this.time += dt; this.n++;
+    if (this.time < this.span) return null;
+    const mean = this.time / this.n; this.time = this.n = 0;
+    return { fps: Math.round(1 / mean), ms: Math.round(mean * 1000) };
+  }
+}
+
+// Low graphics also turns off the second view and smooth edges. Both can be turned on again by hand,
+// and high graphics brings back what was set before. true when something has changed
+export function setGraphics(settings, low) {
+  if (settings.low === low) return false;
+  if (low) { settings.high = { inset: settings.inset, antialias: settings.antialias }; settings.inset = settings.antialias = false; }
+  else { Object.assign(settings, settings.high); delete settings.high; }
+  settings.low = low; return true;
 }
 
 // Triangles for a grid of n by n cells (n even): every cell between lo and hi in both directions, pairs of cells merged

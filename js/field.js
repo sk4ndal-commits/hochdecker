@@ -1,5 +1,5 @@
 // The airfield: grass, runway, hills, trees, clubhouse, windsock, sky and sun.
-import { scene, renderer, canvasTex, mulberry32, smooth, clamp, hue } from './core.js';
+import { scene, renderer, canvasTex, mulberry32, smooth, clamp, hue, low } from './core.js';
 
 import { sites } from './locations.js';
 import { SHIP_SPEED } from './deck.js';
@@ -45,7 +45,7 @@ function box(w, h, d, mat, x, y, z, parent = field) {
 scene.fog = new THREE.Fog(HAZE, 120, 2100);
 scene.add(new THREE.HemisphereLight(hue(0xc4d8ee), hue(0x6f7350), 0.95));
 export const sun = new THREE.DirectionalLight(hue(0xffedd0), 2.5);
-sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 1.6;
+sun.castShadow = !low; sun.shadow.mapSize.set(2048, 2048); sun.shadow.radius = 1.6;
 Object.assign(sun.shadow.camera, { left: -3.2, right: 3.2, top: 3.2, bottom: -3.2, near: 1, far: 700 });
 sun.shadow.normalBias = 0.006;
 scene.add(sun, sun.target);
@@ -201,6 +201,22 @@ const soft = canvasTex(128, 128, (g, w) => { const r = g.createRadialGradient(w 
 const shadeMat = new THREE.MeshBasicMaterial({ map: soft, color: 0x0a0d05, transparent: true, opacity: 0.5, ...FLAT });
 const contact = (w, d, x, z) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), shadeMat); m.rotation.x = -Math.PI / 2; m.position.set(x, 0.01, z); m.renderOrder = -5; field.add(m); };
 
+// Low graphics has no real shadows. A soft patch straight below the model still shows its height when landing.
+const blob = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), shadeMat.clone());
+blob.visible = false; blob.renderOrder = -4; if (low) scene.add(blob);
+const slope = new THREE.Vector3(), tilt = new THREE.Quaternion(), UP = new THREE.Vector3(0, 1, 0);
+export function updateBlob(p, width, length, yaw, on) {
+  if (!low) return;
+  const g = heightAt(p.x, p.z), k = 1 - smooth(5, 90, p.y - g); blob.visible = on && k > 0;
+  if (!blob.visible) return;
+  // At the edge of the deck or a shore the ground is a step, not a slope.
+  const dx = heightAt(p.x + 1, p.z) - heightAt(p.x - 1, p.z), dz = heightAt(p.x, p.z + 1) - heightAt(p.x, p.z - 1);
+  slope.set(-dx / 2, 1, -dz / 2); if (Math.abs(dx) > 3 || Math.abs(dz) > 3) slope.copy(UP);
+  blob.position.set(p.x, g + 0.015, p.z); blob.scale.set(width, 1, length);
+  blob.quaternion.setFromAxisAngle(UP, yaw).premultiply(tilt.setFromUnitVectors(UP, slope.normalize()));
+  blob.material.opacity = (0.2 + 0.4 * k) * Math.min(1, k * 5);
+}
+
 // ---------- things around the field ----------
 const wood = lam(0x6f5a42), dark = std(0x1c1e20, 0.8), alu = std(0xb9bdc0, 0.35, 0.8), glass = std(0x0e1418, 0.08, 0.2);
 {
@@ -293,16 +309,18 @@ function plantTrees(root, ground, solids, spots, kinds, trunk) {
   const trunks = new THREE.InstancedMesh(trunk, lam(0x54463a), spots.length), shade = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), shadeMat, spots.length);
   const sets = kinds.length === 1 ? [spots] : kinds.map((k, n) => spots.filter((_, i) => (Math.floor(i / 5) * 7 % 10 < 6 ? 0 : 1) === n)); let at = 0;
   kinds.forEach((k, n) => {
-    const im = new THREE.InstancedMesh(k.geo, k.mat, sets[n].length);
-    sets[n].forEach(([x, z, s], i) => {
-      const y = ground(x, z); M.compose(V(x, y - 0.1, z), Q.setFromAxisAngle(up, rng() * 6.28), V(s, s * rand(0.88, 1.18), s));
-      im.setMatrixAt(i, M); im.setColorAt(i, hue(k.hue[Math.floor(rng() * k.hue.length)]).multiplyScalar(rand(0.8, 1.15))); trunks.setMatrixAt(at, M);
+    const im = new THREE.InstancedMesh(k.geo, k.mat, sets[n].length); let i = 0;
+    sets[n].forEach(([x, z, s], tree) => {
+      const turn = rng() * 6.28, tall = rand(0.88, 1.18), tint = k.hue[Math.floor(rng() * k.hue.length)], bright = rand(0.8, 1.15);
+      if (low && tree % 2) return; // half the trees, after using up the random values, so everything else stays in place
+      const y = ground(x, z); M.compose(V(x, y - 0.1, z), Q.setFromAxisAngle(up, turn), V(s, s * tall, s));
+      im.setMatrixAt(i, M); im.setColorAt(i++, hue(tint).multiplyScalar(bright)); trunks.setMatrixAt(at, M);
       M.compose(V(x + 2 * s, y + 0.03, z - 2 * s), Q.setFromAxisAngle(up, 0.78), y > 0.3 ? V(0, 0, 0) : V(3.4 * s, 1, 4.4 * s)); shade.setMatrixAt(at++, M);
       solids.push({ x, z, y, r: k.r * s, h: k.h * s });
     });
-    im.frustumCulled = false; root.add(im);
+    im.count = i; im.frustumCulled = false; root.add(im);
   });
-  trunks.frustumCulled = shade.frustumCulled = false; shade.renderOrder = -5; root.add(trunks, shade);
+  trunks.count = shade.count = at; trunks.frustumCulled = shade.frustumCulled = false; shade.renderOrder = -5; root.add(trunks, shade);
 }
 // longer grass beside the runway gives a sense of height when landing
 export const tufts = new THREE.Group();
@@ -322,7 +340,7 @@ export const tufts = new THREE.Group();
     geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(-62 + 15.5 * (k % 8 + 0.5), 0, -22 + 15.4 * (Math.floor(k / 8) + 0.5)), 11.3);
     const im = new THREE.InstancedMesh(geo, mat, list.length); list.forEach(([m, c], i) => { im.setMatrixAt(i, m); im.setColorAt(i, c); }); tufts.add(im);
   });
-  markings.add(tufts);
+  if (!low) markings.add(tufts);
 }
 
 // ---------- things of a known size, to judge height by: hay bales, farmhouses, barns ----------

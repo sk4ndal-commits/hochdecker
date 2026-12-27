@@ -35,6 +35,7 @@
     <canvas id="map" width="380" height="380" aria-hidden="true"></canvas>
   </div>
   <div id="inset"><span id="insetname"></span></div>
+  <div id="fps" hidden></div>
   <div id="banner" role="status"></div>
   <div id="hint"></div>
 </div>
@@ -80,8 +81,13 @@
       <label class="check"><span><b>Zoom in on distant models</b>Only for the view from the ground.</span><input type="checkbox" id="s-zoom"></label>
       <label class="check"><span><b>Height line</b>Draws a line from the model to the spot below it, with a mark every 10 m.</span><input type="checkbox" id="s-line"></label>
       <label class="check"><span><b>Second view</b>Shows another camera in the corner: chase while you fly from the ground, otherwise the ground view.</span><input type="checkbox" id="s-inset"></label>
-      <label class="check"><span><b>Smooth edges</b>Turn this off if the game runs slowly. The page reloads, which ends the current flight.</span><input type="checkbox" id="s-smooth"></label>
       <label class="check"><span><b>↑ lifts the nose</b>Normally ↓ does, like pulling a real stick back. Keyboard only.</span><input type="checkbox" id="s-up"></label>
+      <label class="check"><span><b>Minimal display</b>Shows only speed, height, climb, throttle and battery.</span><input type="checkbox" id="s-minimal"></label>
+      <h2>Graphics</h2>
+      <div id="graphics" class="seg"><button data-low="0">High</button><button data-low="1">Low</button></div>
+      <p>Low is for older computers: no grass blades, fewer trees and a simple shadow. It also turns off the second view and smooth edges. The page reloads, which ends the current flight.</p>
+      <label class="check"><span><b>Smooth edges</b>Costs some speed. The page reloads, which ends the current flight.</span><input type="checkbox" id="s-smooth"></label>
+      <label class="check"><span><b>Frame rate</b>Shows frames per second, the time per frame and the current resolution. The game lowers the resolution by itself when it runs slowly.</span><input type="checkbox" id="s-fps"></label>
       <h2>Stick mode</h2>
       <div id="modes" class="seg"><button data-mode="1">1, throttle right</button><button data-mode="2">2, throttle left</button></div>
       <div class="sliders">
