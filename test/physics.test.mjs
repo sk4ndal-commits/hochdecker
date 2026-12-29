@@ -166,6 +166,19 @@ test('Mustang: pulls left on take-off, and a little right rudder holds it straig
   const free = run(0), held = run(0.06); assert.ok(free > 3 && free < 40, `free ${free}`); assert.ok(Math.abs(held) < free, `held ${held}`);
 });
 
+test('Private aircraft: the Learjet is the quickest, the Gulfstream the calmest and the PC-12 lands shortest', () => {
+  const roll = id => { const c = new Craft(modelById(id)); c.beginner = false; c.launch(80); fly(c, 0.5, { thr: c.trimmed.thr, ail: 1 }); return bank(c); };
+  const land = id => { const c = new Craft(modelById(id)); c.launch(8, c.spec.cruise * 0.75); let at = null; fly(c, 25, c => { if (c.onGround) at ??= c.p[2]; return { flap: 1 }; }); assert.ok(!c.crashed && at !== null && speed(c) < 0.5, id); return at - c.p[2]; };
+  assert.ok(roll('learjet') > roll('g650') * 1.5 && roll('pc12') > roll('g650'));
+  assert.ok(land('pc12') < 45 && land('pc12') < land('g650') * 0.65 && land('pc12') < land('learjet') * 0.65);
+});
+test('Private aircraft take off from the carrier', () => {
+  for (const id of ['learjet', 'g650', 'pc12']) {
+    const wind = new Wind(); wind.deckSpeed = SHIP_SPEED; const c = new Craft(modelById(id), { ground: deckHeight, wind, carrier: true });
+    c.reset(-54, 0, -Math.PI / 2); fly(c, 5, { thr: 1, ele: 0.3 }); assert.ok(!c.crashed && c.height > 3, `${id} ${c.height}`);
+  }
+});
+
 test('Tomcat sweeps at speed and spreads the wings when slowing down', () => {
   const c = new Craft(modelById('tomcat'));
   c.launch(120, 39); fly(c, 1.5, { thr: 1 });

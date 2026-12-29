@@ -83,7 +83,7 @@ function label(root, text, x, y, z, width) {
 }
 
 // A shaded fan and intake ring in one texture, shared by a model's engines.
-function fanFace() {
+export function fanFace() {
   const map = canvasTex(256, 256, g => {
     g.translate(128, 128);
     g.fillStyle = '#151a21'; g.fillRect(-128, -128, 256, 256);
@@ -100,17 +100,19 @@ function fanFace() {
   return new THREE.MeshStandardMaterial({ map, roughness: 0.39, metalness: 0.46 });
 }
 
+// Recess the hot face inside a thin metal lip, including on rotating outlets.
+export function outlet(parent, x, y, z, r, metal, hot) {
+  const lip = fluted(r, r * 0.94, r * 0.24 + 0.003, metal);
+  lip.rotation.x = Math.PI / 2; lip.position.set(x, y, z + r * 0.12 - 0.0015);
+  const face = new THREE.Mesh(new THREE.CircleGeometry(r * 0.91, 32), hot);
+  face.position.set(x, y, z + 0.001); parent.add(lip, face);
+}
+
 // Nacelles, pods, vectoring nozzles, markings and the shuttle attachment points.
 export function detailScale(root, parts, spec, { body, rod, solid, metal, carbon }) {
   const skin = solid(grey), tile = solid(black);
   let fan;
-  // Recess the hot face inside a thin metal lip, including on rotating outlets.
-  const exhaust = (parent, x, y, z, r) => {
-    const lip = fluted(r, r * 0.94, r * 0.24 + 0.003, metal);
-    lip.rotation.x = Math.PI / 2; lip.position.set(x, y, z + r * 0.12 - 0.0015);
-    const face = new THREE.Mesh(new THREE.CircleGeometry(r * 0.91, 32), parts.hot);
-    face.position.set(x, y, z + 0.001); parent.add(lip, face);
-  };
+  const exhaust = (parent, x, y, z, r) => outlet(parent, x, y, z, r, metal, parts.hot);
   const nacelle = (x, y, front, back, r, color = skin, powered = true) => {
     const mid = front + (back - front) * 0.69;
     root.add(rod([x, y, front], [x, y, mid], r, color, r * 1.05, 32),

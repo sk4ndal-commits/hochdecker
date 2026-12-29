@@ -2,6 +2,7 @@
 import { fluted, glass, glaze, shade, skin } from './finish.js';
 import { rot } from './physics.js';
 import { SCALE, detailScale, saturn } from './scale.js';
+import { PRIVATE, detailPrivate } from './private.js';
 import { modelById } from './models.js';
 import { hue, canvasTex } from './core.js';
 import { MIL_LOOKS, huey } from './military.js';
@@ -184,7 +185,7 @@ function halfWing(root, parts, spec, w, look, s, second) {
   const half = w.span / 2, sweep = w.sweep || 0, slot = spec.throws.flap || spec.throws.brake, tag = second ? '2' : '', th = look.thick;
   const g = new THREE.Group(); g.position.set(0, w.y + (look.lift || 0), w.z + w.chord * 0.5 - sweep * half * 0.42); g.rotation.z = s * w.dihedral * RAD;
   const o = { chord: w.chord, tip: w.chord * w.taper, span: half, thick: th, camber: w.camber ? 0.025 : 0, color: look.wing, sweep };
-  g.add(foil({ ...o, x0: 0, x1: s * half, a: 0, b: 0.745, steps: 24, panels: look.jet || spec.id === 'mustang', decal: !second && look.decal || look.reg && !second && letters(look.reg[0], look.reg[1], half * (look.regAt || [0.2, 0.68])[0], half * (look.regAt || [0.2, 0.68])[1], 0.2, 0.62) }));
+  g.add(foil({ ...o, x0: 0, x1: s * half, a: 0, b: 0.745, steps: 24, panels: look.jet || look.metal || spec.id === 'mustang', decal: !second && look.decal || look.reg && !second && letters(look.reg[0], look.reg[1], half * (look.regAt || [0.2, 0.68])[0], half * (look.regAt || [0.2, 0.68])[1], 0.2, 0.62) }));
   const cut = slot ? 0.5 : 0.12, tipCut = 0.95, still = (a, b, n) => g.add(foil({ ...o, x0: s * half * a, x1: s * half * b, a: 0.745, b: 1, steps: n, res: 128 }));
   if (spec.throws.flap && !second) { const f = hinged(sweep, s); f.add(foil({ ...o, x0: s * half * 0.08, x1: s * half * (cut - 0.01), a: 0.75, b: 1, res: 128 })); g.add(f); parts[s < 0 ? 'flapL' : 'flapR'] = f; horn(f, s * half * 0.28, half * 0.28 * sweep); still(0, 0.075, 2); }
   else still(0, cut - 0.01, 6);
@@ -268,7 +269,7 @@ function plane(spec, look) {
       const piston = rod(axle, sleeve, 0.005, metal);
       leg.add(hub, piston, rod(sleeve, [0, 0, 0], 0.009, strut));
       linkStrut(parts, piston, axle, sleeve);
-      leg.userData = { axis: steer || look.retract === 'back' ? 'x' : 'z', to: steer || look.retract === 'back' ? -1.62 : -Math.sign(x) * 1.55, hide: look.retract === 'back' || !!steer, z, aft: !steer && !look.jet ? 0.1 : 0 }; parts.legs.push(leg); gear.add(leg); return;
+      leg.userData = { axis: steer || look.retract === 'back' ? 'x' : 'z', to: steer || look.retract === 'back' ? -1.62 : -Math.sign(x) * 1.55, hide: look.retract === 'back' || !!steer, z, aft: !steer && !look.jet && z < 0 ? 0.1 : 0 }; parts.legs.push(leg); gear.add(leg); return;
     }
     if (look.sunk) { gear.add(steer ? rod([0, y + 0.012, z - 0.05], [0, y + 0.004, z + 0.02], 0.004, carbon) : wheel(parts, x, y, z, r1, rw)); return; }
     const small = steer !== 0, q = small ? r2 : r1;
@@ -308,7 +309,8 @@ function plane(spec, look) {
     });
     parts.hot = new THREE.MeshBasicMaterial({ color: 0x120a06, map });
   }
-  if (SCALE[spec.id]) {
+  if (PRIVATE[spec.id]) detailPrivate(root, parts, spec, look, { body, foil, rod, solid, metal });
+  else if (SCALE[spec.id]) {
     detailScale(root, parts, spec, { body, rod, solid, metal, carbon });
     if (spec.payload) {
       const shuttle = buildCraft(modelById(spec.payload));
@@ -429,7 +431,7 @@ Object.assign(LOOKS, {
   },
 });
 
-Object.assign(LOOKS, MIL_LOOKS, SCALE);
+Object.assign(LOOKS, MIL_LOOKS, SCALE, PRIVATE);
 
 const blur = () => new THREE.MeshBasicMaterial({ color: 0x33373a, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
 function transport(spec) { // UH-1: wide cabin, doors, thin boom, two broad blades and a stabiliser bar
