@@ -1,1 +1,67 @@
-{ "name": "planes", "private": true, "type": "module", "scripts": { "start": "python3 -m http.server 8000", "test": "node --test" } }
+{
+  "name": "hochdecker",
+  "productName": "Hochdecker",
+  "version": "1.0.0",
+  "description": "RC model flying simulator",
+  "homepage": "https://github.com/sk4ndal-commits/hochdecker",
+  "author": "sk4ndal-commits",
+  "private": true,
+  "type": "module",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "python3 -m http.server 8000",
+    "test": "node --test test/*.test.mjs",
+    "desktop": "electron .",
+    "dist": "electron-builder --mac --linux",
+    "dist:linux": "electron-builder --linux",
+    "dist:mac": "electron-builder --mac"
+  },
+  "build": {
+    "appId": "io.github.sk4ndal-commits.hochdecker",
+    "files": [
+      "index.html",
+      "style.css",
+      "js/**",
+      "vendor/**",
+      "electron/main.js",
+      "electron/icon.png"
+    ],
+    "electronLanguages": [
+      "en-US",
+      "de"
+    ],
+    "icon": "electron/icon.png",
+    "publish": null,
+    "linux": {
+      "target": [
+        "deb",
+        "AppImage"
+      ],
+      "category": "Game",
+      "maintainer": "sk4ndal-commits <sk4ndal-commits@users.noreply.github.com>",
+      "artifactName": "${productName}-${version}-linux.${ext}",
+      "syncDesktopName": true
+    },
+    "afterPack": "./electron/sign-mac.mjs",
+    "mac": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "category": "public.app-category.simulation-games",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
+  },
+  "desktopName": "hochdecker.desktop"
+}

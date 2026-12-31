@@ -33,7 +33,18 @@ Under Settings, set Graphics to Low. This removes the grass blades and half the 
 
 Then open http://localhost:8000. Controls are listed in the menu. Gamepads and USB transmitters work; set up the sticks under Settings.
 
+## Desktop app
+    npm install
+    npm run desktop      # try it in a window
+    npm run dist:mac     # Mac apps for Apple Silicon (arm64) and Intel (x64)
+    npm run dist:linux   # .deb and AppImage
+
+The files land in `dist/`. F11 switches to full screen, on a Mac use the green button. Building the Mac app on Linux needs [rcodesign](https://github.com/indygreg/apple-platform-rs/releases) on the PATH; on a Mac nothing extra.
+
+**Install on a Mac** (macOS 13 or newer): unzip, drag Hochdecker into Applications and open it. The app is not notarized by Apple, so a downloaded copy is blocked the first time: open System Settings → Privacy & Security and choose Open Anyway.
+
 ## Where things are
+- `electron/main.js` desktop window, `electron/sign-mac.mjs` signature for Mac apps built on Linux
 - `js/physics.js` flight physics at 240 steps a second, without Three.js
 - `js/models.js` size, weight, power and control throws of every aircraft: tune the feel here
 - `js/floats.js` buoyancy, planing and water drag of the floatplane
